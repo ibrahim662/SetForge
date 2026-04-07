@@ -1,0 +1,75 @@
+{
+  "expo": {
+    "name": "SetForge",
+    "slug": "setforge",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/setForge-icon.png",
+    "scheme": "setforge",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/images/setforge-splash.png",
+      "imageWidth": 220,
+      "resizeMode": "contain",
+      "backgroundColor": "#09090F"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.setforge.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/setForge-icon.png",
+        "backgroundColor": "#09090F"
+      },
+      "package": "com.setforge.app",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-localization",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/setForge-icon.png",
+          "color": "#D4F53C",
+          "sounds": [
+            "./assets/sounds/bell.wav"
+          ]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow SetForge to access your photos for custom exercise media.",
+          "cameraPermission": "Allow SetForge to use the camera for custom exercise media."
+        }
+      ],
+      "expo-image",
+      "expo-sharing",
+      "expo-live-activity",
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "1d02ffca-a8e9-44db-a463-889271201e20"
+      }
+    },
+    "owner": "setforge"
+  }
+}
