@@ -25,6 +25,7 @@ interface ActiveSessionStore {
   reorderExercises: (exercises: ActiveExercise[]) => void;
   swapExercise: (exerciseIndex: number, newExercise: ActiveExercise) => void;
   updateNotes: (exerciseIndex: number, notes: string, notesPinned: boolean) => void;
+  updateExerciseRest: (exerciseIndex: number, seconds: number) => void;
 }
 
 export const useActiveSessionStore = create<ActiveSessionStore>((set) => ({
@@ -240,6 +241,16 @@ export const useActiveSessionStore = create<ActiveSessionStore>((set) => ({
       const exercise = exercises[exerciseIndex];
       if (!exercise) return state;
       exercises[exerciseIndex] = { ...exercise, notes, notesPinned };
+      return { session: { ...state.session, exercises } };
+    }),
+
+  updateExerciseRest: (exerciseIndex, seconds) =>
+    set((state) => {
+      if (!state.session) return state;
+      const exercises = [...state.session.exercises];
+      const exercise = exercises[exerciseIndex];
+      if (!exercise) return state;
+      exercises[exerciseIndex] = { ...exercise, restSeconds: seconds };
       return { session: { ...state.session, exercises } };
     }),
 }));

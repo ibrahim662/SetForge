@@ -62,4 +62,5 @@ export const STORAGE_KEYS = {
   EXERCISES_CACHE: 'sf_exercises_cache',
   PERSONAL_RECORDS: 'sf_personal_records',
   ROUTINE_DRAFT: 'sf_routine_draft',
+  ROUTINE_MIGRATION_V1: 'sf_routine_migration_v1',
 } as const;

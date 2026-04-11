@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultRestSeconds: 60,
   theme: 'system',
   hapticEnabled: true,
+  restTimerCountdownBuzz: true,
   claudeApiKey: '',
   language: 'en',
   notificationsPermission: 'undetermined',

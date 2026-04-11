@@ -24,18 +24,23 @@ if (!isExpoGo) {
 }
 
 // ─── Android notification channel IDs ────────────────────────────────────────
-const CHANNEL_TIMER = 'rest-timer';      // silent, ongoing countdown notification
-const CHANNEL_COMPLETE = 'rest-complete'; // high-importance, bell sound on completion
+const CHANNEL_TIMER = 'rest-timer';        // silent, ongoing countdown notification
+// v2: forces a fresh channel to be created with bell.wav and HIGH importance.
+// Android caches channel settings permanently — a new ID guarantees the correct
+// sound file is wired in on first creation regardless of prior installs.
+const CHANNEL_COMPLETE = 'rest-complete-v2'; // high-importance, bell sound on completion
 
 // ─── Module-level singletons ──────────────────────────────────────────────────
 // useRestTimer() is mounted in 3 places simultaneously (ActiveWorkoutScreen,
 // RestTimerSheet, FloatingRestPill). Module-level vars ensure a single interval,
 // single LA activity, and single notification across all instances.
 let _interval: ReturnType<typeof setInterval> | null = null;
-let _scheduledNotifId: string | null = null;   // background end-notification
+let _scheduledNotifId: string | null = null;   // pre-scheduled end-notification
 let _foregroundNotifId: string | null = null;  // Android foreground ongoing notification
 let _backgroundTimestamp: number | null = null;
+let _timerEndsAt = 0;                          // wall-clock ms when timer should complete
 let _hapticEnabled = false;
+let _countdownBuzzEnabled = true;
 let _channelsReady = false;
 // Set label for the current rest session (exercise context shown in the LA subtitle).
 // Module-level so the background handler can reuse it after a foreground dismissal.
@@ -104,8 +109,11 @@ async function dismissAndroidForegroundNotif(): Promise<void> {
 }
 
 // ─── Completion / background-schedule notifications ──────────────────────────
+// Uses a DATE trigger pointing at the exact wall-clock endpoint instead of a
+// TIME_INTERVAL so there is no integer-second rounding drift regardless of when
+// in the tick cycle the function is called.
 async function scheduleBackgroundEndNotif(
-  seconds: number,
+  fireAtMs: number,
   exerciseName: string,
 ): Promise<string | null> {
   if (!Notifications) return null;
@@ -119,8 +127,8 @@ async function scheduleBackgroundEndNotif(
         data: { path: '/workout/active' },
       },
       trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds,
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(fireAtMs),
         channelId: CHANNEL_COMPLETE,
       },
     });
@@ -129,6 +137,8 @@ async function scheduleBackgroundEndNotif(
 
 async function fireImmediateCompletionNotif(exerciseName: string): Promise<void> {
   if (!Notifications) return;
+  // Channel must be ready before posting — ensureAndroidChannels is idempotent.
+  await ensureAndroidChannels();
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -159,8 +169,11 @@ function startGlobalInterval() {
     const state = useRestTimerStore.getState();
     if (!state.isActive) { clearGlobalInterval(); return; }
 
-    const next = state.elapsedSeconds + 1;
-    if (next >= state.totalSeconds) {
+    // Drive completion from the single wall-clock source of truth so the
+    // in-app countdown always points to the same moment as the notification.
+    const remaining = Math.ceil((_timerEndsAt - Date.now()) / 1000);
+
+    if (remaining <= 0) {
       // ── Timer complete ──
       useRestTimerStore.getState().tick();
       clearGlobalInterval();
@@ -170,15 +183,26 @@ function startGlobalInterval() {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
 
-      // Fire completion notification, dismiss ongoing notifs, play bell, stop LA
-      void fireImmediateCompletionNotif(state.triggerExerciseName);
+      // Cancel the pre-scheduled notification (completion handled in-app)
       void cancelScheduledNotif(_scheduledNotifId);
       _scheduledNotifId = null;
       void dismissAndroidForegroundNotif();
       stopRestActivity(state.triggerExerciseName, true);
-      void playRestCompleteBell();
+      // Android: fire notification through CHANNEL_COMPLETE so the bell plays
+      // via the native channel in all app states (foreground, background, killed).
+      // iOS: use expo-audio which respects the silent-mode override.
+      if (Platform.OS === 'android') {
+        void fireImmediateCompletionNotif(state.triggerExerciseName);
+      } else {
+        void playRestCompleteBell();
+      }
     } else {
       useRestTimerStore.getState().tick();
+
+      // Countdown haptic: fire at 3s, 2s, 1s remaining
+      if (_countdownBuzzEnabled && _hapticEnabled && remaining >= 1 && remaining <= 3) {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      }
     }
   }, 1000);
 }
@@ -186,10 +210,15 @@ function startGlobalInterval() {
 export function useRestTimer() {
   const store = useRestTimerStore();
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
+  const countdownBuzzEnabled = useSettingsStore((s) => s.restTimerCountdownBuzz);
 
   useEffect(() => {
     _hapticEnabled = hapticEnabled;
   }, [hapticEnabled]);
+
+  useEffect(() => {
+    _countdownBuzzEnabled = countdownBuzzEnabled;
+  }, [countdownBuzzEnabled]);
 
   // Set up Android notification channels once on mount
   useEffect(() => {
@@ -209,11 +238,14 @@ export function useRestTimer() {
 
         const remaining = state.totalSeconds - state.elapsedSeconds;
         if (remaining > 0) {
-          // Update (or start) the Live Activity with corrected end time
-          const endsAtMs = Date.now() + remaining * 1000;
-          startRestActivity(state.triggerExerciseName, endsAtMs, _currentSetLabel);
-          // Schedule a notification to fire when rest ends
-          const id = await scheduleBackgroundEndNotif(remaining, state.triggerExerciseName).catch(() => null);
+          // Live Activity and scheduled notification both use the same _timerEndsAt
+          // so all three surfaces stay in sync even after adjustTime calls.
+          startRestActivity(state.triggerExerciseName, _timerEndsAt, _currentSetLabel);
+          // Reschedule with the authoritative wall-clock end time.
+          void cancelScheduledNotif(_scheduledNotifId);
+          _scheduledNotifId = null;
+          // Use the stored wall-clock end time for exact precision.
+          const id = await scheduleBackgroundEndNotif(_timerEndsAt, state.triggerExerciseName).catch(() => null);
           _scheduledNotifId = id;
         }
         // Android foreground notification stays visible in the shade.
@@ -239,8 +271,7 @@ export function useRestTimer() {
           if (newElapsed >= current.totalSeconds) {
             // Timer expired while backgrounded.
             // The background-scheduled notification already played bell.wav when
-            // it was delivered — do NOT call playRestCompleteBell() here, as that
-            // would produce a second bell every time the user taps the notification.
+            // it was delivered — do NOT call playRestCompleteBell() here.
             if (_hapticEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
             stopRestActivity(updated.triggerExerciseName, true);
             void dismissAndroidForegroundNotif();
@@ -257,15 +288,29 @@ export function useRestTimer() {
     return () => sub.remove();
   }, []); // stable — all state via module-level vars / Zustand getState()
 
-  const start = useCallback((totalSeconds: number, exerciseName: string, setLabel?: string) => {
+  const start = useCallback(async (totalSeconds: number, exerciseName: string, setLabel?: string) => {
     _currentSetLabel = setLabel; // cache for background-handler restarts
+
+    // Single source of truth for when this rest period ends.
+    _timerEndsAt = Date.now() + totalSeconds * 1000;
+
+    // Cancel any previously scheduled completion notification before starting fresh
+    void cancelScheduledNotif(_scheduledNotifId);
+    _scheduledNotifId = null;
+
     store.startTimer(totalSeconds, exerciseName);
     startGlobalInterval();
-    // iOS: start Live Activity with native countdown
-    const endsAtMs = Date.now() + totalSeconds * 1000;
-    startRestActivity(exerciseName, endsAtMs, setLabel);
+
+    // Live Activity and notification both reference the same _timerEndsAt.
+    startRestActivity(exerciseName, _timerEndsAt, setLabel);
+
     // Android: show persistent foreground notification
     void showAndroidForegroundNotif(exerciseName, totalSeconds);
+
+    // Pre-schedule the completion notification to fire at the exact wall-clock
+    // expiry time. This fires even if the app is killed before the timer ends.
+    const id = await scheduleBackgroundEndNotif(_timerEndsAt, exerciseName).catch(() => null);
+    _scheduledNotifId = id;
   }, [store]);
 
   const skip = useCallback(() => {
@@ -289,13 +334,25 @@ export function useRestTimer() {
   }, [store]);
 
   const adjustTime = useCallback((delta: number) => {
-    store.adjustTime(delta);
-    // Update Live Activity end date to reflect the new total
     const state = useRestTimerStore.getState();
-    if (state.isActive) {
-      const remaining = Math.max(0, state.totalSeconds - state.elapsedSeconds);
-      updateRestActivity(state.triggerExerciseName, Date.now() + remaining * 1000);
-    }
+    if (!state.isActive) return;
+
+    // Shift the single wall-clock end time — this is the only change that matters.
+    // Clamp so _timerEndsAt is always at least 1s in the future.
+    _timerEndsAt = Math.max(Date.now() + 1000, _timerEndsAt + delta * 1000);
+
+    // Keep the Zustand totalSeconds in sync so the progress ring denominator
+    // and the store-derived elapsedSeconds remain consistent.
+    store.adjustTime(delta);
+
+    // Reschedule the notification to the new endpoint.
+    void cancelScheduledNotif(_scheduledNotifId);
+    _scheduledNotifId = null;
+    void scheduleBackgroundEndNotif(_timerEndsAt, state.triggerExerciseName)
+      .then((id) => { _scheduledNotifId = id; });
+
+    // Keep the Live Activity end time in sync.
+    updateRestActivity(state.triggerExerciseName, _timerEndsAt);
   }, [store]);
 
   // Cleanup on unmount — only kill interval if timer is inactive
@@ -313,7 +370,11 @@ export function useRestTimer() {
     isActive: store.isActive,
     isExpanded: store.isExpanded,
     triggerExerciseName: store.triggerExerciseName,
-    remainingSeconds: Math.max(0, store.totalSeconds - store.elapsedSeconds),
+    // Derive remaining time from the wall-clock end time when active so all
+    // surfaces — in-app countdown, notification, Live Activity — are in sync.
+    remainingSeconds: store.isActive
+      ? Math.max(0, Math.round((_timerEndsAt - Date.now()) / 1000))
+      : Math.max(0, store.totalSeconds - store.elapsedSeconds),
     progress: store.totalSeconds > 0 ? store.elapsedSeconds / store.totalSeconds : 0,
     start,
     skip,

@@ -19,7 +19,10 @@ export class MmkvWorkoutRepository implements WorkoutRepository {
     try {
       const parsed: unknown = JSON.parse(raw);
       return z.array(WorkoutSessionSchema).parse(parsed) as WorkoutSession[];
-    } catch {
+    } catch (err) {
+      if (__DEV__) {
+        console.error('[SetForge] getSessions parse failed — returning empty array. Session data may be malformed.', err);
+      }
       return [];
     }
   }
@@ -136,5 +139,121 @@ export class MmkvWorkoutRepository implements WorkoutRepository {
       sessions[idx] = { ...sessions[idx], notes: note };
       storage.set(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
     }
+  }
+
+  async getMaxWeightForExercise(exerciseId: string): Promise<number> {
+    const sessions = await this.getSessions();
+    let maxWeight = 0;
+    for (const session of sessions) {
+      if (session.completedAt === null) continue;
+      for (const ex of session.exercises) {
+        if (ex.exerciseId === exerciseId) {
+          for (const set of ex.sets) {
+            if (set.completedAt > 0 && set.weightKg > maxWeight) {
+              maxWeight = set.weightKg;
+            }
+          }
+        }
+      }
+    }
+    return maxWeight;
+  }
+
+  async getPreviousBestSet(exerciseId: string, excludeSessionId: string): Promise<{ weightKg: number; reps: number; achievedAt: number } | null> {
+    const sessions = await this.getSessions();
+    let bestSet: { weightKg: number; reps: number; achievedAt: number } | null = null;
+    
+    for (const session of sessions) {
+      if (session.id === excludeSessionId || session.completedAt === null) continue;
+      for (const ex of session.exercises) {
+        if (ex.exerciseId === exerciseId) {
+          for (const set of ex.sets) {
+            if (set.completedAt > 0) {
+              if (!bestSet || set.weightKg > bestSet.weightKg || (set.weightKg === bestSet.weightKg && set.reps > bestSet.reps)) {
+                bestSet = { weightKg: set.weightKg, reps: set.reps, achievedAt: session.completedAt };
+              }
+            }
+          }
+        }
+      }
+    }
+    return bestSet;
+  }
+
+  async getLastLoggedSetsForExercise(exerciseId: string): Promise<{
+    sets: Array<{ weightKg: number; reps: number; isWarmup: boolean; setType?: string }>;
+    notes: string;
+    notesPinned: boolean;
+  } | null> {
+    // Sessions are stored newest-first (saveSession uses unshift).
+    // Return the completed sets + notes from the most recent session containing this exercise.
+    const sessions = await this.getSessions();
+    for (const session of sessions) {
+      if (session.completedAt === null) continue;
+      for (const ex of session.exercises) {
+        if (ex.exerciseId === exerciseId) {
+          const completed = ex.sets.filter((s) => s.completedAt > 0);
+          if (completed.length > 0) {
+            return {
+              sets: completed.map((s) => ({
+                weightKg: s.weightKg,
+                reps: s.reps,
+                isWarmup: s.isWarmup ?? false,
+                setType: s.setType,
+              })),
+              notes: ex.notes ?? '',
+              notesPinned: ex.notesPinned ?? false,
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async getSessionsForExercise(
+    exerciseId: string,
+    limit = 20,
+  ): Promise<Array<{
+    sessionId: string;
+    date: number;
+    sets: Array<{ weightKg: number; reps: number; isWarmup: boolean }>;
+    maxWeight: number;
+    totalVolume: number;
+  }>> {
+    const sessions = await this.getSessions();
+    const results: Array<{
+      sessionId: string;
+      date: number;
+      sets: Array<{ weightKg: number; reps: number; isWarmup: boolean }>;
+      maxWeight: number;
+      totalVolume: number;
+    }> = [];
+
+    for (const session of sessions) {
+      if (session.completedAt === null) continue;
+      for (const ex of session.exercises) {
+        if (ex.exerciseId !== exerciseId) continue;
+        const completed = ex.sets.filter((s) => s.completedAt > 0);
+        if (completed.length === 0) continue;
+        const maxWeight = Math.max(...completed.map((s) => s.weightKg));
+        const totalVolume = completed.reduce((sum, s) => sum + s.weightKg * s.reps, 0);
+        results.push({
+          sessionId: session.id,
+          date: session.completedAt,
+          sets: completed.map((s) => ({
+            weightKg: s.weightKg,
+            reps: s.reps,
+            isWarmup: s.isWarmup ?? false,
+          })),
+          maxWeight,
+          totalVolume,
+        });
+        break; // one exercise block per session
+      }
+      if (results.length >= limit) break;
+    }
+
+    return results;
   }
 }

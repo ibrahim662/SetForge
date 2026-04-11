@@ -1,9 +1,11 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, Pressable, TextInput, ScrollView } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { BottomSheetModal, BottomSheetView, BottomSheetBackdrop, BottomSheetModalProvider, type BottomSheetBackdropProps } from '@gorhom/bottom-sheet';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter, useNavigation } from 'expo-router';
 import { usePreventRemove } from '@react-navigation/native';
+import { useKeyboardAvoidance } from '@/shared/hooks/useKeyboardAvoidance';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { generateId } from '@/shared/utils/generateId';
@@ -12,6 +14,8 @@ import { FlashList } from '@shopify/flash-list';
 import { useRoutineRepository, useExerciseRepository } from '@/shared/context/RepositoryContext';
 import { useRoutineEditor } from '@/features/routine/hooks/useRoutineEditor';
 import { useRoutineStore } from '@/features/routine/store/routineStore';
+import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { useDebounce } from '@/shared/hooks/useDebounce';
 import { ExerciseRow } from '@/features/library/components/ExerciseRow';
 import { Card } from '@/shared/components/ui/Card';
 import { Button } from '@/shared/components/ui/Button';
@@ -19,6 +23,7 @@ import { Input } from '@/shared/components/ui/Input';
 import { MuscleChip } from '@/shared/components/ui/Badge';
 import { LoadingScreen } from '@/shared/components/ui/LoadingScreen';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
+import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
 import type { RoutineTemplate, WorkoutDay, ExerciseTemplate, Exercise } from '@/shared/types';
 
 // ─── Parse target reps string ───────────────────────────────────────
@@ -51,6 +56,7 @@ function ExerciseTemplateRow({
 }) {
   const [repsText, setRepsText] = useState(formatReps(exercise.repsMin, exercise.repsMax));
   const [setsText, setSetsText] = useState(String(exercise.sets));
+  const [restText, setRestText] = useState(exercise.restSeconds != null ? String(exercise.restSeconds) : '');
 
   return (
     <View className="bg-bg-tertiary rounded-xl p-md mb-sm">
@@ -63,9 +69,14 @@ function ExerciseTemplateRow({
               contentFit="cover"
             />
           ) : null}
-          <Text className="text-sm font-sans-medium text-text-primary flex-1" numberOfLines={1}>
-            {exercise.exerciseName}
-          </Text>
+          <Pressable
+            onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}
+            className="flex-1"
+          >
+            <Text className="text-sm font-sans-medium text-text-primary" numberOfLines={1}>
+              {exercise.exerciseName}
+            </Text>
+          </Pressable>
           <MuscleChip muscleGroup={exercise.muscleGroup} />
         </View>
         <Pressable onPress={() => onRemove(dayId, exercise.id)} className="px-sm py-xs">
@@ -104,6 +115,31 @@ function ExerciseTemplateRow({
             placeholder="8-12"
           />
         </View>
+        <View className="flex-1">
+          <Text className="text-xs font-sans text-text-tertiary mb-xs">🕐 Rest (s)</Text>
+          <TextInput
+            value={restText}
+            onChangeText={setRestText}
+            onBlur={() => {
+              if (restText.trim() === '') {
+                onUpdate(dayId, exercise.id, { restSeconds: undefined });
+              } else {
+                const n = parseInt(restText, 10);
+                if (!isNaN(n) && n >= 0) {
+                  setRestText(String(n));
+                  onUpdate(dayId, exercise.id, { restSeconds: n });
+                } else {
+                  setRestText('');
+                  onUpdate(dayId, exercise.id, { restSeconds: undefined });
+                }
+              }
+            }}
+            keyboardType="number-pad"
+            className="bg-bg-secondary rounded-lg px-md py-sm text-sm text-text-primary text-center font-mono"
+            placeholderTextColor="#555555"
+            placeholder="Default"
+          />
+        </View>
       </View>
     </View>
   );
@@ -121,6 +157,7 @@ function DayEditorCard({
   onAddExercise,
   onRemoveExercise,
   onUpdateExercise,
+  onToggleRestDay,
   isFirst,
   isLast,
 }: {
@@ -134,6 +171,7 @@ function DayEditorCard({
   onAddExercise: (dayId: string) => void;
   onRemoveExercise: (dayId: string, exerciseId: string) => void;
   onUpdateExercise: (dayId: string, exerciseId: string, updates: Partial<ExerciseTemplate>) => void;
+  onToggleRestDay: (dayId: string) => void;
   isFirst: boolean;
   isLast: boolean;
 }) {
@@ -151,9 +189,16 @@ function DayEditorCard({
           <Text className="text-xs font-sans text-text-tertiary uppercase tracking-wider">
             Day {dayNumber}
           </Text>
-          <Text className="text-base font-sans-bold text-text-primary">
-            {day.name || `Day ${dayNumber}`}
-          </Text>
+          <View className="flex-row items-center gap-sm">
+            <Text className="text-base font-sans-bold text-text-primary">
+              {day.name || `Day ${dayNumber}`}
+            </Text>
+            {day.isRestDay ? (
+              <View className="bg-bg-tertiary rounded-md px-xs py-[2px]">
+                <Text className="text-xs font-sans text-text-tertiary">Rest</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
         <View className="flex-row items-center gap-xs">
           {!isFirst ? (
@@ -177,47 +222,62 @@ function DayEditorCard({
 
       {isExpanded ? (
         <View className="mt-md">
-          {/* Day name + Focus inputs */}
-          <View className="flex-row gap-md mb-md">
-            <View className="flex-1">
-              <TextInput
-                value={day.name}
-                onChangeText={(text) => onUpdateName(day.id, text)}
-                className="bg-bg-tertiary rounded-lg px-md py-sm text-sm text-text-primary font-sans"
-                placeholder="Day name (e.g. Push A)"
-                placeholderTextColor="#555555"
-              />
-            </View>
-            <View className="flex-1">
-              <TextInput
-                value={day.focus ?? ''}
-                onChangeText={(text) => onUpdateFocus(day.id, text)}
-                className="bg-bg-tertiary rounded-lg px-md py-sm text-sm text-text-primary font-sans"
-                placeholder="Focus (e.g. Chest)"
-                placeholderTextColor="#555555"
-              />
-            </View>
-          </View>
-
-          {/* Exercises */}
-          {day.exercises.map((ex) => (
-            <ExerciseTemplateRow
-              key={ex.id}
-              exercise={ex}
-              dayId={day.id}
-              onRemove={onRemoveExercise}
-              onUpdate={onUpdateExercise}
-            />
-          ))}
-
+          {/* Rest day toggle */}
           <Pressable
-            onPress={() => onAddExercise(day.id)}
-            className="py-sm items-center mt-xs border border-dashed border-border-strong rounded-xl"
+            onPress={() => onToggleRestDay(day.id)}
+            className={`flex-row items-center justify-between rounded-xl px-md py-sm mb-md border ${day.isRestDay ? 'bg-bg-tertiary border-border-strong' : 'border-border-subtle'}`}
           >
-            <Text className="text-sm font-sans-medium text-accent">
-              + {t('routineEditor.addExercise')}
-            </Text>
+            <Text className="text-sm font-sans text-text-secondary">Rest day</Text>
+            <View className={`w-[40px] h-[22px] rounded-full px-[2px] items-center justify-center ${day.isRestDay ? 'bg-accent' : 'bg-bg-tertiary border border-border-strong'}`}>
+              <View className={`w-[18px] h-[18px] rounded-full bg-white ${day.isRestDay ? 'self-end' : 'self-start'}`} />
+            </View>
           </Pressable>
+
+          {!day.isRestDay ? (
+            <>
+              {/* Day name + Focus inputs */}
+              <View className="flex-row gap-md mb-md">
+                <View className="flex-1">
+                  <TextInput
+                    value={day.name}
+                    onChangeText={(text) => onUpdateName(day.id, text)}
+                    className="bg-bg-tertiary rounded-lg px-md py-sm text-sm text-text-primary font-sans"
+                    placeholder="Day name (e.g. Push A)"
+                    placeholderTextColor="#555555"
+                  />
+                </View>
+                <View className="flex-1">
+                  <TextInput
+                    value={day.focus ?? ''}
+                    onChangeText={(text) => onUpdateFocus(day.id, text)}
+                    className="bg-bg-tertiary rounded-lg px-md py-sm text-sm text-text-primary font-sans"
+                    placeholder="Focus (e.g. Chest)"
+                    placeholderTextColor="#555555"
+                  />
+                </View>
+              </View>
+
+              {/* Exercises */}
+              {day.exercises.map((ex) => (
+                <ExerciseTemplateRow
+                  key={ex.id}
+                  exercise={ex}
+                  dayId={day.id}
+                  onRemove={onRemoveExercise}
+                  onUpdate={onUpdateExercise}
+                />
+              ))}
+
+              <Pressable
+                onPress={() => onAddExercise(day.id)}
+                className="py-sm items-center mt-xs border border-dashed border-border-strong rounded-xl"
+              >
+                <Text className="text-sm font-sans-medium text-accent">
+                  + {t('routineEditor.addExercise')}
+                </Text>
+              </Pressable>
+            </>
+          ) : null}
         </View>
       ) : null}
     </Card>
@@ -236,11 +296,15 @@ function ExercisePicker({
 }) {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
   const insets = useSafeAreaInsets();
 
-  const filtered = exercises.filter((ex) =>
-    ex.name.toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = exercises.filter((ex) => {
+    if (!debouncedSearch.trim()) return true;
+    const words = debouncedSearch.toLowerCase().split(/\s+/).filter(Boolean);
+    const name = ex.name.toLowerCase();
+    return words.every((w) => name.includes(w));
+  });
 
   return (
     <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
@@ -339,8 +403,10 @@ function RoutineEditorContent({
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const keyboardAvoidStyle = useKeyboardAvoidance();
   const updateStore = useRoutineStore((s) => s.updateRoutine);
   const addToStore = useRoutineStore((s) => s.addRoutine);
+  const defaultRestSeconds = useSettingsStore((s) => s.defaultRestSeconds);
 
   const editor = useRoutineEditor(existingRoutine);
   const { tokens } = useTheme();
@@ -400,7 +466,7 @@ function RoutineEditorContent({
         repsMin: 8,
         repsMax: 12,
         defaultWeightKg: null,
-        restSeconds: 90,
+        restSeconds: defaultRestSeconds,
         notes: exercise.notes ?? '',
         order: 0,
       };
@@ -469,7 +535,7 @@ function RoutineEditorContent({
 
   return (
     <BottomSheetModalProvider>
-    <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
+    <Animated.View className="flex-1 bg-bg-primary" style={[{ paddingTop: insets.top }, keyboardAvoidStyle]}>
       {/* Header */}
       <View className="flex-row items-center justify-between px-lg py-md border-b border-border-subtle">
         <Pressable onPress={() => router.back()} className="py-xs px-sm">
@@ -538,6 +604,7 @@ function RoutineEditorContent({
             onAddExercise={handleAddExercise}
             onRemoveExercise={editor.removeExercise}
             onUpdateExercise={editor.updateExercise}
+            onToggleRestDay={editor.toggleRestDay}
             isFirst={idx === 0}
             isLast={idx === editor.routine.days.length - 1}
           />
@@ -614,7 +681,7 @@ function RoutineEditorContent({
           </Pressable>
         </BottomSheetView>
       </BottomSheetModal>
-    </View>
+    </Animated.View>
     </BottomSheetModalProvider>
   );
 }

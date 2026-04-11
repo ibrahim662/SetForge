@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { displayWeight, kgFromInput } from '@/shared/utils/formatWeight';
 import { CheckmarkBurst } from '@/shared/components/ui/CheckmarkBurst';
+import { useTheme } from '@/shared/design/theme';
 import type { LoggedSet, SetType } from '@/shared/types';
 
 // ─── Set type options ────────────────────────────────────────────────
@@ -49,6 +50,7 @@ export const SetRow = React.memo(function SetRow({
   onCopy,
   prevLabel,
 }: SetRowProps) {
+  const { tokens } = useTheme();
   const isCompleted = set.completedAt > 0;
   const scale = useSharedValue(1);
   const badgeRef = useRef<View>(null);
@@ -66,18 +68,24 @@ export const SetRow = React.memo(function SetRow({
   const [repsText, setRepsText] = useState(set.reps === 0 ? '' : String(set.reps));
   const [isWeightFocused, setIsWeightFocused] = useState(false);
   const [isRepsFocused, setIsRepsFocused] = useState(false);
+  // Track whether the user actually modified the input since last focus.
+  // Without this, onEndEditing fires on blur even with no change, which
+  // triggers updateSetWeight/updateSetReps → sets completedAt: 0 → uncompletes.
+  const weightChangedRef = useRef(false);
+  const repsChangedRef = useRef(false);
 
   // Reset focus state and sync text when FlashList recycles this row for a
   // different set (same pattern as ExerciseCard's note sync on exerciseId change).
   useEffect(() => {
     setIsWeightFocused(false);
     setIsRepsFocused(false);
+    weightChangedRef.current = false;
+    repsChangedRef.current = false;
     setWeightText(dw === 0 ? '' : String(dw));
     setRepsText(set.reps === 0 ? '' : String(set.reps));
   }, [set.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  
   const inputBgClass = isCompleted ? 'bg-success-muted' : isPrefill ? 'bg-info-muted' : 'bg-bg-tertiary';
-
   const bgClass = isCompleted ? 'bg-success-muted' : isPrefill ? 'bg-info-muted' : 'bg-bg-secondary';
 
   const completeAnimStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -139,11 +147,11 @@ export const SetRow = React.memo(function SetRow({
         <Pressable onPress={handleBadgePress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <View
             ref={badgeRef}
-            className="w-[36px] h-[36px] rounded-lg items-center justify-center"
-            style={{ backgroundColor: isCompleted ? '#4ADE80' : 'transparent', borderWidth: isCompleted ? 0 : 1, borderColor: 'rgba(255,255,255,0.10)' }}
+            className={`w-[36px] h-[36px] rounded-lg items-center justify-center ${isCompleted ? 'bg-success' : ''}`}
+            style={{ borderWidth: isCompleted ? 0 : 1, borderColor: tokens['border-default'] }}
           >
             {isCompleted ? (
-              <Text className="text-text-inverse text-sm font-sans-bold">✓</Text>
+              <Text className="text-white text-sm font-sans-bold">✓</Text>
             ) : setType === 'working' ? (
               <Text className="text-sm font-mono text-text-secondary">{setIndex + 1}</Text>
             ) : (
@@ -153,7 +161,7 @@ export const SetRow = React.memo(function SetRow({
         </Pressable>
 
         {/* Previous column */}
-        <View className="w-[54px] items-center">
+        <View className="w-[54px] items-center justify-center">
           {prevLabel ? (
             <>
               <Text className="text-[9px] text-text-tertiary font-sans">Last</Text>
@@ -179,10 +187,16 @@ export const SetRow = React.memo(function SetRow({
               onFocus={() => {
                 setWeightText(dw === 0 ? '' : String(dw));
                 setIsWeightFocused(true);
+                weightChangedRef.current = false;
               }}
-              onChangeText={setWeightText}
+              onChangeText={(text) => {
+                setWeightText(text);
+                weightChangedRef.current = true;
+              }}
               onEndEditing={(e) => {
-                handleWeightSubmit(e.nativeEvent.text);
+                if (weightChangedRef.current) {
+                  handleWeightSubmit(e.nativeEvent.text);
+                }
                 setIsWeightFocused(false);
               }}
               selectTextOnFocus
@@ -205,10 +219,16 @@ export const SetRow = React.memo(function SetRow({
               onFocus={() => {
                 setRepsText(set.reps === 0 ? '' : String(set.reps));
                 setIsRepsFocused(true);
+                repsChangedRef.current = false;
               }}
-              onChangeText={setRepsText}
+              onChangeText={(text) => {
+                setRepsText(text);
+                repsChangedRef.current = true;
+              }}
               onEndEditing={(e) => {
-                handleRepsSubmit(e.nativeEvent.text);
+                if (repsChangedRef.current) {
+                  handleRepsSubmit(e.nativeEvent.text);
+                }
                 setIsRepsFocused(false);
               }}
               selectTextOnFocus
@@ -228,16 +248,7 @@ export const SetRow = React.memo(function SetRow({
           hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         >
           <Animated.View style={completeAnimStyle}>
-            {isCompleted ? (
-              <CheckmarkBurst completed isPR={set.isPR ?? false} size={52} />
-            ) : (
-              <View
-                className="w-[52px] h-[52px] rounded-full items-center justify-center bg-bg-tertiary"
-                style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' }}
-              >
-                <Text className="text-text-tertiary text-lg">✓</Text>
-              </View>
-            )}
+            <CheckmarkBurst completed={isCompleted} size={52} />
           </Animated.View>
         </Pressable>
       </View>

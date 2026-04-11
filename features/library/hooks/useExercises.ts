@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from 'react';
 import { useExerciseRepository } from '@/shared/context/RepositoryContext';
 import { useExerciseCacheStore } from '@/features/library/store/exerciseCacheStore';
+import { useDebounce } from '@/shared/hooks/useDebounce';
 import type { Exercise, MuscleGroup, AsyncState } from '@/shared/types';
 
 export function useExercises() {
@@ -29,6 +30,10 @@ export function useExercises() {
     }
   }, [repo, setExercises]);
 
+  // Debounce the query so FlashList only re-renders 300ms after the last keystroke.
+  // This prevents OOM from mass-dequeuing items on every character.
+  const debouncedQuery = useDebounce(searchQuery, 300);
+
   const filteredExercises = useMemo(() => {
     let result = cachedExercises;
 
@@ -37,21 +42,27 @@ export function useExercises() {
     }
 
     if (muscleFilter) {
-      result = result.filter((e) => e.muscleGroup === muscleFilter);
+      result = result.filter((e) => {
+        // Custom exercises with multi-muscle tags: check the whole customMuscles array.
+        if (e.isCustom && e.customMuscles && e.customMuscles.length > 0) {
+          return e.customMuscles.includes(muscleFilter);
+        }
+        return e.muscleGroup === muscleFilter;
+      });
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (e) =>
-          e.name.toLowerCase().includes(q) ||
-          e.muscleGroup.toLowerCase().includes(q) ||
-          e.equipment.toLowerCase().includes(q),
-      );
+    if (debouncedQuery.trim()) {
+      // Word-based: every word in the query must appear somewhere in the name.
+      // 'incline chest' matches 'Incline Dumbbell Chest Press' regardless of word order.
+      const words = debouncedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      result = result.filter((e) => {
+        const name = e.name.toLowerCase();
+        return words.every((w) => name.includes(w));
+      });
     }
 
     return result;
-  }, [cachedExercises, searchQuery, muscleFilter, showCustomOnly]);
+  }, [cachedExercises, debouncedQuery, muscleFilter, showCustomOnly]);
 
   const saveCustomExercise = useCallback(
     async (exercise: Exercise) => {

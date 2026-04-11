@@ -1,17 +1,20 @@
 import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
-import { View, Alert, KeyboardAvoidingView, Platform, Pressable, Text } from 'react-native';
+import { View, Alert, Pressable, Text, BackHandler, Keyboard } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { BlurTargetContext } from '@/shared/context/BlurTargetContext';
 import { FlashList } from '@shopify/flash-list';
 import DraggableFlatList, { ScaleDecorator, type RenderItemParams } from 'react-native-draggable-flatlist';
 import { ReorderRow } from '@/features/workout/components/ReorderRow';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { usePreventRemove, useNavigation } from '@react-navigation/native';
+import { useKeyboardAvoidance } from '@/shared/hooks/useKeyboardAvoidance';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { useActiveSession } from '@/features/workout/hooks/useActiveSession';
 import { useRestTimer } from '@/features/workout/hooks/useRestTimer';
 import { useRestTimerStore } from '@/features/workout/store/restTimerStore';
-import { useRoutineRepository } from '@/shared/context/RepositoryContext';
+import { useRoutineRepository, useWorkoutRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
 import { generateId } from '@/shared/utils/generateId';
 import { LoadingScreen } from '@/shared/components/ui/LoadingScreen';
@@ -26,7 +29,7 @@ import { CurrentSetIndicator } from '@/features/workout/components/CurrentSetInd
 import { RestTimerSheet, type RestTimerSheetHandle } from '@/features/workout/components/RestTimerSheet';
 import { AddExerciseSheet, type AddExerciseSheetHandle } from '@/features/workout/components/AddExerciseSheet';
 import { PRBanner } from '@/shared/components/ui/PRBanner';
-import type { ActiveExercise, Exercise } from '@/shared/types';
+import type { ActiveExercise, Exercise, ExerciseTemplate, LoggedSet } from '@/shared/types';
 
 // ─── Active Workout Screen ──────────────────────────────────────────
 const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
@@ -34,7 +37,11 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ routineId: string; dayId: string }>();
+  const navigation = useNavigation();
+  const isFinishing = useRef(false);
+  const [backAction, setBackAction] = useState<any>(null);
   const routineRepo = useRoutineRepository();
+  const workoutRepo = useWorkoutRepository();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const defaultRestSeconds = useSettingsStore((s) => s.defaultRestSeconds);
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
@@ -44,7 +51,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
     getCompletedSetCount, addSet, removeSet, completeSet,
     updateSetWeight, updateSetReps, updateSetType, skipExercise, unskipExercise,
     removeExercise, addExercise,
-    reorderAndPersist, insertSetAfter, updateNotes,
+    reorderAndPersist, insertSetAfter, updateNotes, updateExerciseRest,
   } = useActiveSession();
 
   const restTimer = useRestTimer();
@@ -122,6 +129,9 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
     init();
   }, []);
 
+  // Remove the old Android hardware back button listener,
+  // as usePreventRemove now handles all back navigation scenarios.
+
   // Computed values
   const totalSets = useMemo(() => {
     if (!session) return 0;
@@ -137,6 +147,14 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
         ex.completedSets.length > ex.targetSets,
     );
   }, [session]);
+
+  // Intercept all back navigation (gestures, header back, system back)
+  usePreventRemove(hasAnyChange && !isFinishing.current, (options) => {
+    if (options.data.action.type !== 'GO_BACK' && options.data.action.type !== 'POP') return;
+    
+    setBackAction(options.data.action);
+    abandonSheetRef.current?.open();
+  });
 
   // Current set indicator
   const currentExInfo = useMemo(() => {
@@ -167,45 +185,97 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   );
 
   const handleSelectExercise = useCallback(
-    (exercise: Exercise) => {
+    async (exercise: Exercise) => {
       if (!session) return;
+
+      // Pre-fill: look up the most recent logged sets for this exercise across all sessions.
+      const prevData = await workoutRepo.getLastLoggedSetsForExercise(exercise.id);
+      const completedPrevSets = prevData?.sets ?? [];
+      const slotCount = completedPrevSets.length > 0 ? completedPrevSets.length : 3;
+
+      const initialSets: LoggedSet[] = completedPrevSets.length > 0
+        ? completedPrevSets.map((s) => ({
+            id: generateId(),
+            weightKg: s.weightKg,
+            reps: s.reps,
+            completedAt: 0,
+            isPR: false,
+            isWarmup: s.isWarmup,
+            setType: s.setType as LoggedSet['setType'],
+          }))
+        : Array.from({ length: slotCount }, () => ({
+            id: generateId(),
+            weightKg: 0,
+            reps: 0,
+            completedAt: 0,
+            isPR: false,
+            isWarmup: false,
+          }));
+
+      const firstPrevSet = completedPrevSets[0];
       const newEx: ActiveExercise = {
         id: generateId(),
         exerciseId: exercise.id,
         exerciseName: exercise.name,
         muscleGroup: exercise.muscleGroup as ActiveExercise['muscleGroup'],
         gifUrl: exercise.gifUrl,
-        notes: exercise.notes ?? '',
-        notesPinned: false,
-        targetSets: 3,
+        notes: prevData?.notes || exercise.notes || '',
+        notesPinned: prevData?.notesPinned ?? false,
+        targetSets: slotCount,
         targetRepsMin: 8,
         targetRepsMax: 12,
         targetWeightKg: null,
         restSeconds: defaultRestSeconds,
         order: session.exercises.length,
-        prefillWeightKg: null,
-        prefillReps: null,
-        completedSets: Array.from({ length: 3 }, () => ({
-          id: generateId(),
-          weightKg: 0,
-          reps: 0,
-          completedAt: 0,
-          isPR: false,
-          isWarmup: false,
-        })),
+        prefillWeightKg: firstPrevSet?.weightKg ?? null,
+        prefillReps: firstPrevSet?.reps ?? null,
+        prefillSets: completedPrevSets.length > 0
+          ? completedPrevSets.map((s) => ({ weightKg: s.weightKg, reps: s.reps }))
+          : undefined,
+        completedSets: initialSets,
         skipped: false,
       };
       addExercise(newEx);
+
+      // Persist the new exercise to the routine template so it appears in future sessions
+      if (params.routineId && params.dayId) {
+        const routine = await routineRepo.getRoutineById(params.routineId);
+        if (routine) {
+          const template: ExerciseTemplate = {
+            id: generateId(),
+            exerciseId: exercise.id,
+            exerciseName: exercise.name,
+            muscleGroup: exercise.muscleGroup as ExerciseTemplate['muscleGroup'],
+            gifUrl: exercise.gifUrl,
+            sets: 3,
+            repsMin: 8,
+            repsMax: 12,
+            defaultWeightKg: null,
+            restSeconds: defaultRestSeconds,
+            notes: exercise.notes ?? '',
+            order: session.exercises.length,
+          };
+          const updatedDays = routine.days.map((day) =>
+            day.id === params.dayId
+              ? { ...day, exercises: [...day.exercises, template] }
+              : day,
+          );
+          await routineRepo.saveRoutine({ ...routine, days: updatedDays, updatedAt: Date.now() });
+        }
+      }
     },
-    [session, addExercise, defaultRestSeconds],
+    [session, addExercise, defaultRestSeconds, params.routineId, params.dayId, routineRepo, workoutRepo],
   );
 
   const handleFinish = useCallback(async () => {    const uncompleted = totalSets - completedSetCount;
     if (uncompleted > 0) {
+      Keyboard.dismiss();
       finishSheetRef.current?.open();
       return;
     }
     // All sets done — go directly to summary
+    Keyboard.dismiss();
+    isFinishing.current = true;
     const result = await finishSession();
     if (result) {
       router.replace({ pathname: '/workout/summary', params: { sessionId: result.id } });
@@ -213,6 +283,8 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   }, [completedSetCount, totalSets, finishSession, router]);
 
   const confirmFinish = useCallback(async () => {
+    Keyboard.dismiss();
+    isFinishing.current = true;
     const result = await finishSession();
     if (result) {
       router.replace({ pathname: '/workout/summary', params: { sessionId: result.id } });
@@ -220,18 +292,34 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   }, [finishSession, router]);
 
   const handleAbandon = useCallback(() => {
+    Keyboard.dismiss();
     if (!hasAnyChange) {
+      isFinishing.current = true;
       void abandonSession();
       router.back();
       return;
     }
-    abandonSheetRef.current?.open();
+    // With usePreventRemove, simply navigating back will trigger the prompt
+    // if there are changes. That removes the double-call error because
+    // the interceptor manages the bottom sheet.
+    router.back();
   }, [hasAnyChange, abandonSession, router]);
 
   const confirmAbandon = useCallback(async () => {
+    Keyboard.dismiss();
+    isFinishing.current = true;
     await abandonSession();
-    router.back();
-  }, [abandonSession, router]);
+    if (backAction) {
+      navigation.dispatch(backAction);
+      setBackAction(null);
+    } else {
+      router.back();
+    }
+  }, [abandonSession, backAction, navigation, router]);
+
+  const cancelAbandon = useCallback(() => {
+    setBackAction(null);
+  }, []);
 
   const handleCompleteSet = useCallback(
     (exerciseIndex: number, setIndex: number, updates: { completedAt: number; isPR: boolean; id: string }) => {
@@ -259,7 +347,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   const handleStartRest = useCallback(
     (seconds: number, exerciseName: string, setLabel?: string) => {
       completionFiredRef.current = false; // new session — allow completion once
-      restTimer.start(seconds, exerciseName, setLabel);
+      void restTimer.start(seconds, exerciseName, setLabel);
       if (hapticEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     },
     [restTimer, hapticEnabled],
@@ -269,17 +357,15 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
     restTimerSheetRef.current?.open();
   }, []);
 
+  const keyboardAvoidStyle = useKeyboardAvoidance();
+
   if (isLoading || !session) return <LoadingScreen />;
 
   return (
     <BlurTargetContext.Provider value={blurTargetRef}>
     <ErrorBoundary>
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
-      <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
+      <Animated.View className="flex-1 bg-bg-primary" style={keyboardAvoidStyle}>
+      <View className="flex-1" style={{ paddingTop: insets.top }}>
         {/* Fixed Header */}
         <WorkoutHeader
           dayName={session.dayName}
@@ -364,6 +450,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
                 onRemoveExercise={handleRemoveExercise}
                 onStartRest={handleStartRest}
                 onUpdateNotes={updateNotes}
+                onUpdateExerciseRest={updateExerciseRest}
               />
             )}
           />
@@ -394,6 +481,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
           confirmLabel={t('activeWorkout.abandon')}
           cancelLabel={t('activeWorkout.keepTraining')}
           onConfirm={confirmAbandon}
+          onCancel={cancelAbandon}
           variant="danger"
         />
 
@@ -410,7 +498,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
 
         {/* Add Exercise Sheet */}
         <AddExerciseSheet ref={addExerciseSheetRef} onSelectExercise={handleSelectExercise} />
-      </KeyboardAvoidingView>
+      </Animated.View>
     </ErrorBoundary>
     </BlurTargetContext.Provider>
   );

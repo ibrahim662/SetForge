@@ -60,7 +60,7 @@ const RestTimerSheetInner = React.forwardRef<RestTimerSheetHandle, {}>(function 
   }, []);
 
   const handlePreset = useCallback(
-    (seconds: number) => { timer.start(seconds, timer.triggerExerciseName || 'Rest'); },
+    (seconds: number) => { void timer.start(seconds, timer.triggerExerciseName || 'Rest'); },
     [timer],
   );
 

@@ -223,6 +223,16 @@ const SettingsScreen = React.memo(function SettingsScreen() {
               />
             </SettingRow>
 
+            {/* Rest timer countdown buzz — pill toggle */}
+            <SettingRow label="Rest timer countdown buzz">
+              <PillToggle
+                options={['on', 'off'] as const}
+                value={settings.restTimerCountdownBuzz ? 'on' : 'off'}
+                onChange={(v) => update('restTimerCountdownBuzz', v === 'on')}
+                labels={{ on: 'ON', off: 'OFF' }}
+              />
+            </SettingRow>
+
             {/* Language — pill toggle */}
             <SettingRow label={t('settings.language')}>
               <PillToggle

@@ -25,6 +25,7 @@ import {
 } from '@/shared/context/RepositoryContext';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { AppSplash } from '@/shared/components/AppSplash';
+import { ExerciseDetailSheet } from '@/shared/components/ExerciseDetailSheet';
 import { MmkvWorkoutRepository } from '@/features/workout/repository/MmkvWorkoutRepository';
 import { MmkvRoutineRepository } from '@/features/routine/repository/MmkvRoutineRepository';
 import {
@@ -37,22 +38,22 @@ import { MmkvProgressRepository } from '@/features/progress/repository/MmkvProgr
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
 import { useExerciseCacheStore } from '@/features/library/store/exerciseCacheStore';
 import { useRoutineStore } from '@/features/routine/store/routineStore';
+import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
 import { createDefaultRoutine } from '@/data/defaultRoutine';
+import exercisesJson from '@/data/exercises.json';
 import type { Exercise, AppSettings } from '@/shared/types';
 
 import i18n, { i18nReady } from '@/shared/i18n';
 import '../global.css';
 
-// ─── Notifications (conditional — unavailable in Expo Go) ───────────
+// ─── Notifications (loaded unconditionally — works in all build types) ─────
 type NotificationsModule = typeof import('expo-notifications');
 let Notifications: NotificationsModule | null = null;
 const isExpoGo = Constants.executionEnvironment === 'storeClient';
-if (!isExpoGo) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    Notifications = require('expo-notifications') as NotificationsModule;
-  } catch { /* unavailable — silently disabled */ }
-}
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  Notifications = require('expo-notifications') as NotificationsModule;
+} catch { /* expo-notifications not available */ }
 
 SplashScreen.preventAutoHideAsync();
 
@@ -85,10 +86,9 @@ async function initializeApp(): Promise<void> {
   await i18n.changeLanguage(settings.language);
 
   try {
-    const exercisesData = require('@/data/exercises.json') as {
-      exercises: Exercise[];
-    };
-    setBundledExercises(exercisesData.exercises);
+    const data = exercisesJson as { exercises: Exercise[] };
+    setBundledExercises(data.exercises);
+    console.log(`[SetForge] exercises.json loaded — ${data.exercises.length} exercises`);
   } catch (e) {
     console.warn('exercises.json failed:', e);
     setBundledExercises([]);
@@ -132,11 +132,34 @@ export default function RootLayout() {
   const theme = useSettingsStore((s) => s.theme);
   const router = useRouter();
 
-  // Fix 7: Navigate to active workout when user taps a rest-complete notification
+  // Navigate to active workout when user taps a rest-complete notification,
+  // but only when a session is actually in progress.
   useEffect(() => {
     if (isExpoGo || !Notifications) return;
-    const sub = Notifications.addNotificationResponseReceivedListener(() => {
-      router.push('/workout/active');
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      // Workout notification: routineId + dayId are baked into the data payload so
+      // navigation works even if the app was killed and the session store is empty.
+      if (
+        data?.notificationType === 'workout' &&
+        typeof data.routineId === 'string' &&
+        typeof data.dayId === 'string'
+      ) {
+        router.navigate({
+          pathname: '/workout/active',
+          params: { routineId: data.routineId, dayId: data.dayId },
+        });
+        return;
+      }
+      // Rest timer notification or any other — navigate to active workout if
+      // a session is in progress (works only when the app is still in memory).
+      const session = useActiveSessionStore.getState().session;
+      if (session) {
+        router.navigate({
+          pathname: '/workout/active',
+          params: { routineId: session.routineId, dayId: session.dayId },
+        });
+      }
     });
     return () => sub.remove();
   }, [router]);
@@ -187,6 +210,7 @@ export default function RootLayout() {
             <ThemeProvider mode={theme}>
               <BottomSheetModalProvider>
               <StatusBar style="auto" />
+              <ExerciseDetailSheet />
               <Stack
                 screenOptions={{
                   headerShown: false,
@@ -201,8 +225,9 @@ export default function RootLayout() {
                 <Stack.Screen
                   name="workout/active"
                   options={{
-                    presentation: 'fullScreenModal',
+                    presentation: 'card',
                     animation: 'slide_from_bottom',
+                    gestureEnabled: false,
                   }}
                 />
                 <Stack.Screen

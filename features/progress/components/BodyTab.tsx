@@ -92,6 +92,7 @@ export const BodyTab = React.memo(function BodyTab({
   return (
     <ScrollView
       className="flex-1"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomInset + 80 }}
     >
       <Text className="text-xs text-text-tertiary mb-md">

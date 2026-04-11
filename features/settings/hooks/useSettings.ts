@@ -20,6 +20,7 @@ export function useSettings() {
         defaultRestSeconds: store.defaultRestSeconds,
         theme: store.theme,
         hapticEnabled: store.hapticEnabled,
+        restTimerCountdownBuzz: store.restTimerCountdownBuzz,
         claudeApiKey: store.claudeApiKey,
         language: store.language,
         [key]: value,

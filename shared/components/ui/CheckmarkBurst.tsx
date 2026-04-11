@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import { View, Text } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -11,14 +11,13 @@ import Animated, {
   interpolateColor,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
+import { useTheme } from '@/shared/design/theme';
 
 const AnimatedSvg = Animated.createAnimatedComponent(Svg);
 
 interface CheckmarkBurstProps {
   /** Whether the set is completed. Drives the animation. */
   completed: boolean;
-  /** Whether this completion is a PR. Adds celebration layer. */
-  isPR?: boolean;
   size?: number;
 }
 
@@ -26,18 +25,16 @@ interface CheckmarkBurstProps {
  * The signature SetForge set-completion animation.
  *
  * On completion: checkmark scales up with overshoot, background flashes
- * accent → success-muted, entire container does a satisfying "pop".
- * On PR: additional burst ring expands outward.
+ * tertiary → success, entire container does a satisfying "pop".
  *
  * Based on research: the "pop" comes from a fast overshoot (1.0 → 1.4)
  * followed by a critically-damped settle. This mimics the feel of
  * tapping a physical button that has spring resistance.
  */
-function CheckmarkBurstInner({ completed, isPR = false, size = 28 }: CheckmarkBurstProps) {
+function CheckmarkBurstInner({ completed, size = 28 }: CheckmarkBurstProps) {
+  const { tokens } = useTheme();
   const checkScale = useSharedValue(completed ? 1 : 0);
   const bgProgress = useSharedValue(completed ? 1 : 0);
-  const burstScale = useSharedValue(0);
-  const burstOpacity = useSharedValue(0);
 
   useEffect(() => {
     if (completed) {
@@ -48,49 +45,34 @@ function CheckmarkBurstInner({ completed, isPR = false, size = 28 }: CheckmarkBu
       );
       // Background color transition
       bgProgress.value = withTiming(1, { duration: 250, easing: Easing.out(Easing.quad) });
-
-      // PR burst ring
-      if (isPR) {
-        burstOpacity.value = withSequence(
-          withTiming(0.8, { duration: 0 }),
-          withDelay(100, withTiming(0, { duration: 500, easing: Easing.out(Easing.cubic) })),
-        );
-        burstScale.value = withSequence(
-          withTiming(0.5, { duration: 0 }),
-          withDelay(100, withTiming(2.5, { duration: 500, easing: Easing.out(Easing.cubic) })),
-        );
-      }
     } else {
       checkScale.value = withTiming(0, { duration: 150 });
       bgProgress.value = withTiming(0, { duration: 200 });
-      burstOpacity.value = 0;
-      burstScale.value = 0;
     }
-  }, [completed, isPR, checkScale, bgProgress, burstScale, burstOpacity]);
+  }, [completed, checkScale, bgProgress]);
 
   const containerStyle = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(
       bgProgress.value,
       [0, 1],
-      ['rgba(255,255,255,0.06)', 'rgba(74,222,128,0.2)'],
+      [tokens['bg-tertiary'], tokens.success],
     ),
+    borderWidth: 1 - bgProgress.value,
+    borderColor: tokens['border-default'],
   }));
 
   const checkStyle = useAnimatedStyle(() => ({
     transform: [{ scale: checkScale.value }],
     opacity: checkScale.value,
+    position: 'absolute',
+  }));
+  
+  const textStyle = useAnimatedStyle(() => ({
+    opacity: 1 - checkScale.value,
+    position: 'absolute',
   }));
 
-  const burstStyle = useAnimatedStyle(() => ({
-    position: 'absolute' as const,
-    width: size,
-    height: size,
-    borderRadius: size / 2,
-    borderWidth: 2,
-    borderColor: isPR ? '#D4F53C' : '#4ADE80',
-    transform: [{ scale: burstScale.value }],
-    opacity: burstOpacity.value,
-  }));
+  const checkColor = '#FFFFFF';
 
   return (
     <Animated.View
@@ -102,14 +84,18 @@ function CheckmarkBurstInner({ completed, isPR = false, size = 28 }: CheckmarkBu
           borderRadius: size / 2,
           alignItems: 'center',
           justifyContent: 'center',
+          overflow: 'hidden',
         },
       ]}
     >
+      <Animated.View style={textStyle}>
+        <Text style={{ color: tokens['text-tertiary'], fontSize: size * 0.35 }}>✓</Text>
+      </Animated.View>
       <Animated.View style={checkStyle}>
         <Svg width={size * 0.55} height={size * 0.55} viewBox="0 0 16 16">
           <Path
             d="M3 8.5L6.5 12L13 4"
-            stroke={isPR ? '#D4F53C' : '#4ADE80'}
+            stroke={checkColor}
             strokeWidth={2.5}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -117,7 +103,6 @@ function CheckmarkBurstInner({ completed, isPR = false, size = 28 }: CheckmarkBu
           />
         </Svg>
       </Animated.View>
-      {(isPR || completed) && <Animated.View style={burstStyle} />}
     </Animated.View>
   );
 }

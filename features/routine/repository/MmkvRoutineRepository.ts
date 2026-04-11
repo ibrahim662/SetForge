@@ -11,7 +11,25 @@ export class MmkvRoutineRepository implements RoutineRepository {
     if (!raw) return [];
     try {
       const parsed: unknown = JSON.parse(raw);
-      return z.array(RoutineTemplateSchema).parse(parsed) as RoutineTemplate[];
+      const routines = z.array(RoutineTemplateSchema).parse(parsed) as RoutineTemplate[];
+
+      // One-time migration: strip legacy per-exercise restSeconds that were set
+      // programmatically in the default routine before the custom-rest feature existed.
+      // Post-migration, undefined means "use global default from settings".
+      if (!storage.contains(STORAGE_KEYS.ROUTINE_MIGRATION_V1)) {
+        const migrated = routines.map((rt) => ({
+          ...rt,
+          days: rt.days.map((day) => ({
+            ...day,
+            exercises: day.exercises.map((ex) => ({ ...ex, restSeconds: undefined })),
+          })),
+        }));
+        storage.set(STORAGE_KEYS.ROUTINES, JSON.stringify(migrated));
+        storage.set(STORAGE_KEYS.ROUTINE_MIGRATION_V1, '1');
+        return migrated;
+      }
+
+      return routines;
     } catch {
       return [];
     }

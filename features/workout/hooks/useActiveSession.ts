@@ -1,9 +1,16 @@
 import { useCallback, useRef, useEffect } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { generateId } from '@/shared/utils/generateId';
 import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
+import { useRestTimer } from '@/features/workout/hooks/useRestTimer';
 import { useWorkoutRepository, useRoutineRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { calculateE1RM } from '@/shared/utils/prDetection';
+import {
+  startWorkoutNotificationAsync,
+  updateWorkoutNotificationAsync,
+  stopWorkoutNotificationAsync,
+} from '@/features/workout/services/workoutNotification';
 import type {
   WorkoutDay,
   ActiveExercise,
@@ -19,19 +26,31 @@ export function useActiveSession() {
   const workoutRepo = useWorkoutRepository();
   const routineRepo = useRoutineRepository();
   const settings = useSettingsStore();
+  const { clear: clearRestTimer } = useRestTimer();
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const backgroundTimestamp = useRef<number | null>(null);
   const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Timer management
   const startTimer = useCallback(() => {
-    if (timerRef.current) return;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+    }
     timerRef.current = setInterval(() => {
       const session = useActiveSessionStore.getState().session;
       if (session) {
-        useActiveSessionStore
-          .getState()
-          .updateElapsed(session.elapsedSeconds + 1);
+        const next = session.elapsedSeconds + 1;
+        useActiveSessionStore.getState().updateElapsed(next);
+        // Update the Android workout notification every 10 seconds.
+        if (Platform.OS === 'android' && next % 10 === 0) {
+          const completedSets = session.exercises.reduce(
+            (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
+            0,
+          );
+          void updateWorkoutNotificationAsync(
+            session.dayName, next, completedSets, session.routineId, session.dayId,
+          );
+        }
       }
     }, 1000);
   }, []);
@@ -41,6 +60,16 @@ export function useActiveSession() {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+  }, []);
+
+  // Cleanup timer on hook unmount to prevent orphaned intervals
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, []);
 
   // Background/foreground handling
@@ -53,6 +82,17 @@ export function useActiveSession() {
         const session = useActiveSessionStore.getState().session;
         if (session) {
           workoutRepo.saveActiveSession(session);
+          // Refresh notification content before JS thread goes to sleep.
+          if (Platform.OS === 'android') {
+            const completedSets = session.exercises.reduce(
+              (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
+              0,
+            );
+            void updateWorkoutNotificationAsync(
+              session.dayName, session.elapsedSeconds, completedSets,
+              session.routineId, session.dayId,
+            );
+          }
         }
       } else if (nextState === 'active' && backgroundTimestamp.current) {
         const elapsed = Math.floor(
@@ -61,10 +101,20 @@ export function useActiveSession() {
         backgroundTimestamp.current = null;
         const session = useActiveSessionStore.getState().session;
         if (session) {
-          useActiveSessionStore
-            .getState()
-            .updateElapsed(session.elapsedSeconds + elapsed);
+          const newElapsed = session.elapsedSeconds + elapsed;
+          useActiveSessionStore.getState().updateElapsed(newElapsed);
           startTimer();
+          // Update notification with recalculated elapsed time.
+          if (Platform.OS === 'android') {
+            const completedSets = session.exercises.reduce(
+              (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
+              0,
+            );
+            void updateWorkoutNotificationAsync(
+              session.dayName, newElapsed, completedSets,
+              session.routineId, session.dayId,
+            );
+          }
         }
       }
     });
@@ -94,6 +144,7 @@ export function useActiveSession() {
     ) => {
       // Check for existing active session
       const existing = await workoutRepo.getActiveSession();
+      // Resume path: existing session, same routine+day — restore without re-seeding.
       if (
         existing &&
         existing.routineId === routineId &&
@@ -101,27 +152,43 @@ export function useActiveSession() {
       ) {
         store.setSession(existing);
         startTimer();
+        if (Platform.OS === 'android') {
+          const completedSets = existing.exercises.reduce(
+            (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
+            0,
+          );
+          void startWorkoutNotificationAsync(
+            existing.dayName, existing.elapsedSeconds, completedSets,
+            existing.routineId, existing.dayId,
+          );
+        }
         return existing;
       }
 
-      // Get last session for prefill
-      const lastSession = await workoutRepo.getLastSessionForDay(
-        routineId,
-        day.id,
-      );
+      // Always look up the most recent logged sets for each exercise across ALL sessions
+      // by exerciseId — no routine or day constraints. This ensures consistent pre-fill
+      // whether the exercise was done on this day, a different day, or a different routine.
+      const exercises: ActiveExercise[] = await Promise.all(day.exercises.map(async (et) => {
+        let completedPrevSets: LoggedSet[] = [];
+        let prevNotes = et.notes;
+        let prevNotesPinned = false;
 
-      const exercises: ActiveExercise[] = day.exercises.map((et) => {
-        // Match by exerciseId first, fall back to exerciseName for sessions saved
-        // before exerciseId was part of the schema (backward compat).
-        const lastEx = lastSession?.exercises.find(
-          (le) =>
-            (le.exerciseId !== '' && le.exerciseId === et.exerciseId) ||
-            (le.exerciseId === '' && le.exerciseName === et.exerciseName),
-        );
-
-        // Only completed sets count. Uncompleted sets from the previous session
-        // are ignored entirely — treated as if they never happened.
-        const completedPrevSets = lastEx?.sets.filter((s) => s.completedAt > 0) ?? [];
+        if (et.exerciseId) {
+          const prevData = await workoutRepo.getLastLoggedSetsForExercise(et.exerciseId);
+          if (prevData && prevData.sets.length > 0) {
+            completedPrevSets = prevData.sets.map((s) => ({
+              id: '',
+              weightKg: s.weightKg,
+              reps: s.reps,
+              completedAt: 1, // non-zero so the slot-count logic below keeps them
+              isPR: false,
+              isWarmup: s.isWarmup,
+              setType: s.setType as LoggedSet['setType'],
+            }));
+            prevNotes = prevData.notes || et.notes;
+            prevNotesPinned = prevData.notesPinned;
+          }
+        }
 
         // Set count comes from the previous session's completed sets when
         // available; falls back to the routine template only when there is no
@@ -158,13 +225,13 @@ export function useActiveSession() {
           exerciseName: et.exerciseName,
           muscleGroup: et.muscleGroup,
           gifUrl: et.gifUrl,
-          notes: lastEx?.notes ?? et.notes,
-          notesPinned: lastEx?.notesPinned,
+          notes: prevNotes,
+          notesPinned: prevNotesPinned,
           targetSets: et.sets,
           targetRepsMin: et.repsMin,
           targetRepsMax: et.repsMax,
           targetWeightKg: et.defaultWeightKg,
-          restSeconds: et.restSeconds,
+          restSeconds: et.restSeconds ?? useSettingsStore.getState().defaultRestSeconds,
           order: et.order,
           prefillWeightKg: firstPrevSet?.weightKg ?? null,
           prefillReps: firstPrevSet?.reps ?? null,
@@ -174,7 +241,7 @@ export function useActiveSession() {
           completedSets: initialSets,
           skipped: false,
         };
-      });
+      }));
 
       const session: ActiveSessionState = {
         sessionId: generateId(),
@@ -191,10 +258,25 @@ export function useActiveSession() {
       store.setSession(session);
       await workoutRepo.saveActiveSession(session);
       startTimer();
+      // Start the Android persistent workout notification.
+      if (Platform.OS === 'android') {
+        void startWorkoutNotificationAsync(
+          session.dayName, 0, 0, session.routineId, session.dayId,
+        );
+      }
       return session;
     },
     [store, workoutRepo, startTimer],
   );
+
+  const clearSessionState = useCallback(async () => {
+    stopTimer();
+    clearRestTimer();
+    // Cancel the Android workout notification alongside the rest timer cleanup.
+    void stopWorkoutNotificationAsync();
+    await workoutRepo.clearActiveSession();
+    store.setSession(null);
+  }, [stopTimer, clearRestTimer, workoutRepo, store]);
 
   const finishSession = useCallback(async () => {
     const session = store.session;
@@ -233,17 +315,47 @@ export function useActiveSession() {
     };
 
     await workoutRepo.saveSession(workoutSession);
-    await workoutRepo.clearActiveSession();
-    store.setSession(null);
+
+    // After saving the session, extract and store any PRs detected.
+    for (const ex of loggedExercises) {
+      let bestPRSet: LoggedSet | null = null;
+      for (const set of ex.sets) {
+        if (set.isPR) {
+          if (!bestPRSet || set.weightKg > bestPRSet.weightKg || (set.weightKg === bestPRSet.weightKg && set.reps > bestPRSet.reps)) {
+            bestPRSet = set;
+          }
+        }
+      }
+      if (bestPRSet) {
+        await workoutRepo.savePersonalRecord({
+          exerciseId: ex.exerciseId,
+          exerciseName: ex.exerciseName,
+          weightKg: bestPRSet.weightKg,
+          reps: bestPRSet.reps,
+          e1rm: calculateE1RM(bestPRSet.weightKg, bestPRSet.reps),
+          achievedAt: workoutSession.completedAt ?? Date.now(),
+          sessionId: workoutSession.id,
+        });
+        // Read back immediately to confirm the write persisted to the correct key.
+        if (__DEV__) {
+          const stored = await workoutRepo.getPersonalRecord(ex.exerciseId);
+          if (stored && stored.weightKg === bestPRSet.weightKg) {
+            console.log(`[SetForge] PR persisted ✓ — ${ex.exerciseName}: ${stored.weightKg}kg × ${stored.reps} (key: sf_personal_records)`);
+          } else {
+            console.error(`[SetForge] PR write FAILED for ${ex.exerciseName} — stored:`, stored);
+          }
+        }
+      }
+    }
+
+    await clearSessionState();
 
     return workoutSession;
-  }, [store, workoutRepo, stopTimer]);
+  }, [store.session, workoutRepo, clearSessionState]);
 
   const abandonSession = useCallback(async () => {
-    stopTimer();
-    await workoutRepo.clearActiveSession();
-    store.setSession(null);
-  }, [store, workoutRepo, stopTimer]);
+    await clearSessionState();
+  }, [clearSessionState]);
 
   const restoreSession = useCallback(async () => {
     const existing = await workoutRepo.getActiveSession();
@@ -335,6 +447,7 @@ export function useActiveSession() {
     swapExercise: store.swapExercise,
     insertSetAfter: store.insertSetAfter,
     updateNotes: store.updateNotes,
+    updateExerciseRest: store.updateExerciseRest,
     setCurrentExerciseIndex: store.setCurrentExerciseIndex,
   };
 }

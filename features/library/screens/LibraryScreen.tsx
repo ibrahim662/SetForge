@@ -1,13 +1,17 @@
 import React, { useEffect, useCallback, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { sheetVars } from '@/shared/design/theme';
 import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
+import { useKeyboardAvoidance } from '@/shared/hooks/useKeyboardAvoidance';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useExercises } from '@/features/library/hooks/useExercises';
 import { ExerciseRow } from '@/features/library/components/ExerciseRow';
+import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
 import { EmptyState } from '@/shared/components/ui/EmptyState';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { generateId } from '@/shared/utils/generateId';
@@ -32,6 +36,7 @@ const LibraryScreen = React.memo(function LibraryScreen() {
   const { t } = useTranslation();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const keyboardAvoidStyle = useKeyboardAvoidance();
   const {
     exercises,
     searchQuery,
@@ -46,7 +51,7 @@ const LibraryScreen = React.memo(function LibraryScreen() {
 
   const [showForm, setShowForm] = useState(false);
   const [formName, setFormName] = useState('');
-  const [formMuscle, setFormMuscle] = useState<MuscleGroup>('Chest');
+  const [formMuscles, setFormMuscles] = useState<MuscleGroup[]>(['Chest']);
   const [formEquipment, setFormEquipment] = useState<Equipment>('barbell');
   const [formNotes, setFormNotes] = useState('');
   const [formMediaUri, setFormMediaUri] = useState<string | undefined>(undefined);
@@ -68,12 +73,13 @@ const LibraryScreen = React.memo(function LibraryScreen() {
 
   const handleCreate = useCallback(async () => {
     const name = formName.trim();
-    if (!name) return;
+    if (!name || formMuscles.length === 0) return;
     const exercise: Exercise = {
       id: generateId(),
       name,
-      muscleGroup: formMuscle,
+      muscleGroup: formMuscles[0],
       secondaryMuscles: [],
+      customMuscles: formMuscles,
       equipment: formEquipment,
       notes: formNotes.trim(),
       instructions: [],
@@ -84,14 +90,15 @@ const LibraryScreen = React.memo(function LibraryScreen() {
     setFormName('');
     setFormNotes('');
     setFormMediaUri(undefined);
+    setFormMuscles(['Chest']);
     setShowForm(false);
-  }, [formName, formMuscle, formEquipment, formNotes, formMediaUri, saveCustomExercise]);
+  }, [formName, formMuscles, formEquipment, formNotes, formMediaUri, saveCustomExercise]);
 
   const handleExercisePress = useCallback(
     (id: string) => {
-      router.push(`/exercise/${id}`);
+      useExerciseDetailStore.getState().open(id);
     },
-    [router],
+    [],
   );
 
   const renderItem = useCallback(
@@ -106,7 +113,7 @@ const LibraryScreen = React.memo(function LibraryScreen() {
 
   return (
     <ErrorBoundary>
-      <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
+      <Animated.View className="flex-1 bg-bg-primary" style={[{ paddingTop: insets.top }, keyboardAvoidStyle, sheetVars]}>
         {/* Header — §11.1 */}
         <View className="flex-row items-center justify-between px-lg py-md">
           <Text className="text-xl font-sans-bold text-text-primary">
@@ -142,14 +149,20 @@ const LibraryScreen = React.memo(function LibraryScreen() {
                 {FORM_MUSCLES.map((mg) => (
                   <Pressable
                     key={mg}
-                    onPress={() => setFormMuscle(mg)}
+                    onPress={() =>
+                      setFormMuscles((prev) =>
+                        prev.includes(mg)
+                          ? prev.length > 1 ? prev.filter((m) => m !== mg) : prev
+                          : [...prev, mg],
+                      )
+                    }
                     className={`px-md py-xs rounded-lg ${
-                      formMuscle === mg ? 'bg-accent' : 'bg-bg-tertiary'
+                      formMuscles.includes(mg) ? 'bg-accent' : 'bg-bg-tertiary'
                     }`}
                   >
                     <Text
                       className={`text-xs font-sans-medium ${
-                        formMuscle === mg ? 'text-text-inverse' : 'text-text-secondary'
+                        formMuscles.includes(mg) ? 'text-text-inverse' : 'text-text-secondary'
                       }`}
                     >
                       {mg}
@@ -317,7 +330,7 @@ const LibraryScreen = React.memo(function LibraryScreen() {
             />
           )}
         </View>
-      </View>
+      </Animated.View>
     </ErrorBoundary>
   );
 });

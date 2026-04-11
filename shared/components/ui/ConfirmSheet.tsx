@@ -16,11 +16,12 @@ interface ConfirmSheetProps {
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
+  onCancel?: () => void;
   variant?: 'danger' | 'primary';
 }
 
 const ConfirmSheetInner = React.forwardRef<ConfirmSheetHandle, ConfirmSheetProps>(
-  function ConfirmSheet({ title, message, confirmLabel, cancelLabel, onConfirm, variant = 'danger' }, ref) {
+  function ConfirmSheet({ title, message, confirmLabel, cancelLabel, onConfirm, onCancel, variant = 'danger' }, ref) {
     const sheetRef = useRef<BottomSheetModal>(null);
     const insets = useSafeAreaInsets();
 
@@ -28,7 +29,10 @@ const ConfirmSheetInner = React.forwardRef<ConfirmSheetHandle, ConfirmSheetProps
       open: () => sheetRef.current?.present(),
     }), []);
 
-    const handleDismiss = useCallback(() => sheetRef.current?.dismiss(), []);
+    const handleDismiss = useCallback(() => {
+      sheetRef.current?.dismiss();
+      onCancel?.();
+    }, [onCancel]);
 
     const renderBackdrop = useCallback(
       (props: BottomSheetBackdropProps) => (

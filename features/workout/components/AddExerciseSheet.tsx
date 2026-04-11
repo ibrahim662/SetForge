@@ -4,15 +4,16 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import {
   BottomSheetModal,
-  BottomSheetView,
   BottomSheetScrollView,
+  BottomSheetFlatList,
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurBackdrop } from '@/shared/components/ui/BlurBackdrop';
-import { FlashList } from '@shopify/flash-list';
 import { sheetVars } from '@/shared/design/theme';
 import { useExerciseCacheStore } from '@/features/library/store/exerciseCacheStore';
 import { useExerciseRepository } from '@/shared/context/RepositoryContext';
+import { useDebounce } from '@/shared/hooks/useDebounce';
 import { ExerciseRow } from '@/features/library/components/ExerciseRow';
 import { generateId } from '@/shared/utils/generateId';
 import type { Exercise, MuscleGroup, Equipment } from '@/shared/types';
@@ -37,10 +38,12 @@ interface AddExerciseSheetProps {
 export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSheetProps>(
   function AddExerciseSheet({ onSelectExercise }, ref) {
     const sheetRef = useRef<BottomSheetModal>(null);
+    const insets = useSafeAreaInsets();
     const [query, setQuery] = useState('');
+    const debouncedQuery = useDebounce(query, 300);
     const [activeTab, setActiveTab] = useState<'search' | 'create'>('search');
     const [formName, setFormName] = useState('');
-    const [formMuscle, setFormMuscle] = useState<MuscleGroup>('Chest');
+    const [formMuscles, setFormMuscles] = useState<MuscleGroup[]>(['Chest']);
     const [formEquipment, setFormEquipment] = useState<Equipment>('barbell');
     const [formNotes, setFormNotes] = useState('');
     const [formMediaUri, setFormMediaUri] = useState<string | undefined>(undefined);
@@ -59,13 +62,13 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
 
     const filtered = useMemo(() => {
       if (!query.trim()) return exercises.slice(0, 50);
-      const q = query.toLowerCase();
-      return exercises.filter(
-        (e) =>
-          e.name.toLowerCase().includes(q) ||
-          e.muscleGroup.toLowerCase().includes(q),
-      ).slice(0, 50);
-    }, [exercises, query]);
+      // Word-based: every word must appear somewhere in the exercise name.
+      const words = debouncedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      return exercises.filter((e) => {
+        const name = e.name.toLowerCase();
+        return words.every((w) => name.includes(w));
+      }).slice(0, 50);
+    }, [exercises, debouncedQuery, query]);
 
     const handleDismiss = useCallback(() => sheetRef.current?.dismiss(), []);
 
@@ -96,12 +99,13 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
 
     const handleCreate = useCallback(async () => {
       const name = formName.trim();
-      if (!name) return;
+      if (!name || formMuscles.length === 0) return;
       const exercise: Exercise = {
         id: generateId(),
         name,
-        muscleGroup: formMuscle,
+        muscleGroup: formMuscles[0],
         secondaryMuscles: [],
+        customMuscles: formMuscles,
         equipment: formEquipment,
         notes: formNotes.trim(),
         instructions: [],
@@ -114,10 +118,10 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
       setFormName('');
       setFormNotes('');
       setFormMediaUri(undefined);
-      setFormMuscle('Chest');
+      setFormMuscles(['Chest']);
       setFormEquipment('barbell');
       handleSelect(exercise);
-    }, [formName, formMuscle, formEquipment, formNotes, formMediaUri, exerciseRepo, setExercises, handleSelect]);
+    }, [formName, formMuscles, formEquipment, formNotes, formMediaUri, exerciseRepo, setExercises, handleSelect]);
 
     return (
       <BottomSheetModal
@@ -128,11 +132,12 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
         style={sheetVars}
         backgroundStyle={{ backgroundColor: '#1A1A1A' }}
         handleIndicatorStyle={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
+        keyboardBehavior="extend"
+        keyboardBlurBehavior="restore"
       >
-        <BottomSheetView style={{ flex: 1 }}>
-          {/* Header + tab toggle */}
+        {/* Header + tab toggle — direct child so scroll components inherit the gesture context */}
           <View className="px-lg py-md border-b border-border-default">
-            <Text className="text-base font-sans-bold text-text-primary mb-md">Add Exercise</Text>
+            <Text className="text-base font-sans-bold text-text-inverse mb-md">Add Exercise</Text>
             <View className="flex-row bg-bg-tertiary rounded-xl p-xs">
               <Pressable
                 onPress={() => setActiveTab('search')}
@@ -165,15 +170,24 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
                   autoFocus
                 />
               </View>
-              <FlashList
+        <BottomSheetFlatList
                 data={filtered}
                 renderItem={renderItem}
-                keyExtractor={(item) => item.id}
+                keyExtractor={(item: Exercise) => item.id}
                 keyboardShouldPersistTaps="handled"
+                style={{ flex: 1 }}
+                contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) }}
+                ListEmptyComponent={
+                  <View className="items-center pt-2xl px-lg">
+                    <Text className="text-sm font-sans text-text-tertiary text-center">
+                      {query.trim() ? `No exercises matching "${query}"` : 'No exercises found'}
+                    </Text>
+                  </View>
+                }
               />
             </>
           ) : (
-            <BottomSheetScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+              <BottomSheetScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: Math.max(insets.bottom, 16) + 12 }}>
               <TextInput
                 className="bg-bg-tertiary rounded-xl px-lg py-md text-sm text-text-primary font-sans"
                 placeholder="Exercise name"
@@ -185,10 +199,16 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
                 {FORM_MUSCLES.map((mg) => (
                   <Pressable
                     key={mg}
-                    onPress={() => setFormMuscle(mg)}
-                    className={`px-md py-xs rounded-lg ${formMuscle === mg ? 'bg-accent' : 'bg-bg-tertiary'}`}
+                    onPress={() =>
+                      setFormMuscles((prev) =>
+                        prev.includes(mg)
+                          ? prev.length > 1 ? prev.filter((m) => m !== mg) : prev
+                          : [...prev, mg],
+                      )
+                    }
+                    className={`px-md py-xs rounded-lg ${formMuscles.includes(mg) ? 'bg-accent' : 'bg-bg-tertiary'}`}
                   >
-                    <Text className={`text-xs font-sans-medium ${formMuscle === mg ? 'text-text-inverse' : 'text-text-secondary'}`}>
+                    <Text className={`text-xs font-sans-medium ${formMuscles.includes(mg) ? 'text-text-inverse' : 'text-text-secondary'}`}>
                       {mg}
                     </Text>
                   </Pressable>
@@ -240,7 +260,6 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
               </Pressable>
             </BottomSheetScrollView>
           )}
-        </BottomSheetView>
       </BottomSheetModal>
     );
   },

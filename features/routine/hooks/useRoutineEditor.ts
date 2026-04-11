@@ -86,6 +86,17 @@ export function useRoutineEditor(existingRoutine?: RoutineTemplate) {
     setIsDirty(true);
   }, []);
 
+  const toggleRestDay = useCallback((dayId: string) => {
+    setRoutine((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.id === dayId ? { ...d, isRestDay: !d.isRestDay } : d,
+      ),
+      updatedAt: Date.now(),
+    }));
+    setIsDirty(true);
+  }, []);
+
   const removeDay = useCallback((dayId: string) => {
     setRoutine((prev) => ({
       ...prev,
@@ -211,6 +222,7 @@ export function useRoutineEditor(existingRoutine?: RoutineTemplate) {
     updateName,
     addDay,
     updateDayName,
+    toggleRestDay,
     removeDay,
     addExercise,
     removeExercise,

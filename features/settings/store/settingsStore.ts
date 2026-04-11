@@ -12,6 +12,7 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
   defaultRestSeconds: 60,
   theme: 'system',
   hapticEnabled: true,
+  restTimerCountdownBuzz: true,
   claudeApiKey: '',
   language: 'en',
   notificationsPermission: 'undetermined' as const,

@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useWorkoutRepository } from '@/shared/context/RepositoryContext';
-import type { WorkoutSession, AsyncState } from '@/shared/types';
+import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
+import type { WorkoutSession, AsyncState, ActiveSessionState } from '@/shared/types';
 
 export function useWorkoutSessions() {
   const repo = useWorkoutRepository();
@@ -27,17 +28,21 @@ export function useWorkoutSessions() {
 
 export function useActiveSessionRestore() {
   const repo = useWorkoutRepository();
-  const [pendingSession, setPendingSession] =
-    useState<import('@/shared/types').ActiveSessionState | null>(null);
+  const pendingSession = useActiveSessionStore((s) => s.session);
 
   const checkForActiveSession = useCallback(async () => {
+    // Left for backwards compatibility if any component calls this,
+    // though the store handles its own state. The actual initialization
+    // happens when active session hooks check the repo.
     const session = await repo.getActiveSession();
-    setPendingSession(session);
+    if (session) {
+      useActiveSessionStore.getState().setSession(session);
+    }
     return session;
   }, [repo]);
 
   const clearPending = useCallback(() => {
-    setPendingSession(null);
+    useActiveSessionStore.getState().setSession(null);
   }, []);
 
   return { pendingSession, checkForActiveSession, clearPending };

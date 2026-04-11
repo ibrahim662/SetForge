@@ -245,15 +245,19 @@ const HomeScreen = React.memo(function HomeScreen() {
     if (allRoutines.length === 0) return null;
     const routine = allRoutines[0];
     if (!routine.days.length) return null;
+
+    let nextIdx = 0;
     if (sessions.state.status === 'success' && sessions.state.data.length > 0) {
       const lastSession = sessions.state.data.find((s) => s.routineId === routine.id);
       if (lastSession) {
         const lastDayIdx = routine.days.findIndex((d) => d.id === lastSession.dayId);
-        const nextIdx = (lastDayIdx + 1) % routine.days.length;
-        return { routine, day: routine.days[nextIdx] };
+        nextIdx = (lastDayIdx + 1) % routine.days.length;
       }
     }
-    return { routine, day: routine.days[0] };
+
+    // If the suggested day is a rest day, mark it as such but still return it
+    // (so the home screen can show a "rest day" card instead of a start button)
+    return { routine, day: routine.days[nextIdx] };
   }, [allRoutines, sessions.state]);
 
   const latestWeight = useMemo(() => {
@@ -411,38 +415,54 @@ const HomeScreen = React.memo(function HomeScreen() {
               <Text className="text-xs font-sans text-text-tertiary uppercase tracking-wider mb-xs">
                 {t('home.todaySuggestion')}
               </Text>
-              <AnimatedPressable
-                scaleValue={0.97}
-                onPress={() =>
-                  router.push({
-                    pathname: '/(tabs)/workout',
-                    params: { routineId: suggestedDay.routine.id },
-                  })
-                }
-              >
+              {suggestedDay.day.isRestDay ? (
                 <Card>
-                  <Text className="text-sm font-sans text-text-primary">
-                    {sessions.state.status === 'success' && sessions.state.data.length > 0
-                      ? `Next up: ${suggestedDay.day.name} from ${suggestedDay.routine.name}`
-                      : `Start with ${suggestedDay.day.name} from ${suggestedDay.routine.name}`}
-                  </Text>
-                  <Button
-                    title={t('common.start')}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/workout/active',
-                        params: {
-                          routineId: suggestedDay.routine.id,
-                          dayId: suggestedDay.day.id,
-                        },
-                      })
-                    }
-                    variant="primary"
-                    size="sm"
-                    className="mt-md self-start"
-                  />
+                  <View className="flex-row items-center gap-md">
+                    <Text className="text-2xl">😴</Text>
+                    <View className="flex-1">
+                      <Text className="text-sm font-sans-medium text-text-primary">
+                        {suggestedDay.day.name || 'Rest Day'}
+                      </Text>
+                      <Text className="text-xs font-sans text-text-tertiary">
+                        Recovery day — no workout scheduled
+                      </Text>
+                    </View>
+                  </View>
                 </Card>
-              </AnimatedPressable>
+              ) : (
+                <AnimatedPressable
+                  scaleValue={0.97}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(tabs)/workout',
+                      params: { routineId: suggestedDay.routine.id },
+                    })
+                  }
+                >
+                  <Card>
+                    <Text className="text-sm font-sans text-text-primary">
+                      {sessions.state.status === 'success' && sessions.state.data.length > 0
+                        ? `Next up: ${suggestedDay.day.name} from ${suggestedDay.routine.name}`
+                        : `Start with ${suggestedDay.day.name} from ${suggestedDay.routine.name}`}
+                    </Text>
+                    <Button
+                      title={t('common.start')}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/workout/active',
+                          params: {
+                            routineId: suggestedDay.routine.id,
+                            dayId: suggestedDay.day.id,
+                          },
+                        })
+                      }
+                      variant="primary"
+                      size="sm"
+                      className="mt-md self-start"
+                    />
+                  </Card>
+                </AnimatedPressable>
+              )}
             </View>
             </FadeInView>
           ) : null}

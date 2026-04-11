@@ -1,6 +1,8 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, Pressable, Alert, TextInput, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, Pressable, Alert, TextInput, ScrollView } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
+import { useKeyboardAvoidance } from '@/shared/hooks/useKeyboardAvoidance';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { generateId } from '@/shared/utils/generateId';
@@ -17,9 +19,11 @@ function AIImportScreen() {
   const { t } = useTranslation();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const keyboardAvoidStyle = useKeyboardAvoidance();
   const routineRepo = useRoutineRepository();
   const exerciseRepo = useExerciseRepository();
   const apiKey = useSettingsStore((s) => s.claudeApiKey);
+  const defaultRestSeconds = useSettingsStore((s) => s.defaultRestSeconds);
 
   const [prompt, setPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -125,7 +129,7 @@ Return ONLY the JSON object, no markdown, no explanation.`;
                 repsMin: Number(ex.repsMin) || 8,
                 repsMax: Number(ex.repsMax) || 12,
                 defaultWeightKg: null,
-                restSeconds: Number(ex.restSeconds) || 90,
+                restSeconds: Number(ex.restSeconds) || defaultRestSeconds,
                 notes: String(ex.notes || ''),
                 order: exIdx,
               } satisfies ExerciseTemplate;
@@ -158,10 +162,9 @@ Return ONLY the JSON object, no markdown, no explanation.`;
 
   return (
     <ErrorBoundary>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <Animated.View
         className="flex-1 bg-bg-primary"
-        style={{ paddingTop: insets.top }}
+        style={[{ paddingTop: insets.top }, keyboardAvoidStyle]}
       >
         {/* Header */}
         <View className="flex-row items-center justify-between px-lg py-md border-b border-border-subtle">
@@ -258,7 +261,7 @@ Return ONLY the JSON object, no markdown, no explanation.`;
             </View>
           ) : null}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </Animated.View>
     </ErrorBoundary>
   );
 }

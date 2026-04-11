@@ -38,6 +38,8 @@ export interface Exercise {
   name: string;
   muscleGroup: MuscleGroup;
   secondaryMuscles: MuscleGroup[];
+  /** Multi-muscle tags for custom exercises (replaces the single muscleGroup selector). */
+  customMuscles?: MuscleGroup[];
   equipment: Equipment;
   notes: string;
   instructions: string[];
@@ -65,6 +67,7 @@ export interface WorkoutDay {
   focus?: string;
   exercises: ExerciseTemplate[];
   dayIndex: number;
+  isRestDay?: boolean;
 }
 
 export interface ExerciseTemplate {
@@ -77,7 +80,7 @@ export interface ExerciseTemplate {
   repsMin: number;
   repsMax: number;
   defaultWeightKg: number | null;
-  restSeconds: number;
+  restSeconds?: number;
   notes: string;
   order: number;
 }
@@ -181,6 +184,7 @@ export interface AppSettings {
   defaultRestSeconds: number;
   theme: 'light' | 'dark' | 'system';
   hapticEnabled: boolean;
+  restTimerCountdownBuzz: boolean;
   claudeApiKey: string;
   language: 'en' | 'fr' | 'ar';
   notificationsPermission?: 'granted' | 'denied' | 'undetermined';

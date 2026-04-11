@@ -32,14 +32,15 @@ export const ExerciseRow = React.memo(function ExerciseRow({
   return (
     <Pressable
       onPress={handlePress}
-      className="flex-row items-center px-lg py-md bg-bg-secondary rounded-xl border border-border-default mb-sm mx-lg"
+      className="flex-row items-center px-lg py-md bg-bg-tertiary rounded-xl border border-border-subtle mb-sm mx-lg"
     >
-      <View className="w-[48px] h-[48px] rounded-md bg-bg-tertiary items-center justify-center mr-md overflow-hidden">
+      <View className="w-[48px] h-[48px] rounded-md bg-bg-secondary items-center justify-center mr-md overflow-hidden">
         {exercise.gifUrl || exercise.customMediaUri ? (
           <Image
             source={{ uri: exercise.customMediaUri ?? exercise.gifUrl }}
             style={{ width: 48, height: 48 }}
             contentFit="cover"
+            autoplay={false}
             cachePolicy="memory-disk"
           />
         ) : (
@@ -52,8 +53,14 @@ export const ExerciseRow = React.memo(function ExerciseRow({
         <Text className="text-sm font-sans-medium text-text-primary" numberOfLines={1}>
           {exercise.name}
         </Text>
-        <View className="flex-row items-center gap-sm mt-xs">
-          <MuscleChip muscleGroup={exercise.muscleGroup} />
+        <View className="flex-row items-center gap-sm mt-xs flex-wrap">
+          {exercise.isCustom && exercise.customMuscles && exercise.customMuscles.length > 0 ? (
+            exercise.customMuscles.map((m) => (
+              <MuscleChip key={m} muscleGroup={m} />
+            ))
+          ) : (
+            <MuscleChip muscleGroup={exercise.muscleGroup} />
+          )}
           <Text className="text-xs font-sans text-text-tertiary">
             {t(`equipment.${exercise.equipment}`)}
           </Text>

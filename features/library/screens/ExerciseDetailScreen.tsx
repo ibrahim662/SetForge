@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Image } from 'expo-image';
 import { useExerciseRepository, useWorkoutRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { sheetVars } from '@/shared/design/theme';
 import { Card } from '@/shared/components/ui/Card';
 import { Badge, MuscleChip } from '@/shared/components/ui/Badge';
 import { LoadingScreen } from '@/shared/components/ui/LoadingScreen';
@@ -55,7 +56,7 @@ function ExerciseDetailScreen() {
 
   return (
     <ErrorBoundary>
-      <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
+      <View className="flex-1 bg-bg-primary" style={[{ paddingTop: insets.top }, sheetVars]}>
         {/* Header */}
         <View collapsable={false} className="flex-row items-center px-lg py-md border-b border-border-subtle">
           <Pressable onPress={() => router.back()} className="py-xs px-sm mr-md">

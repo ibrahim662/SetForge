@@ -28,6 +28,27 @@ function DayCard({
   dayIndex: number;
   onBodyPress: () => void;
 }) {
+  if (day.isRestDay) {
+    return (
+      <Card className="mb-md opacity-60">
+        <View className="flex-row items-center gap-md">
+          <Text className="text-2xl">😴</Text>
+          <View className="flex-1">
+            <Text className="text-xs font-sans text-text-tertiary uppercase tracking-wider">
+              Day {dayIndex + 1}
+            </Text>
+            <Text className="text-base font-sans-bold text-text-primary">
+              {day.name || 'Rest Day'}
+            </Text>
+            <Text className="text-xs font-sans text-text-tertiary mt-xs">
+              Recovery day
+            </Text>
+          </View>
+        </View>
+      </Card>
+    );
+  }
+
   return (
     <AnimatedPressable onPress={onBodyPress} scaleValue={0.97}>
       <Card className="mb-md">
@@ -210,36 +231,47 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
                 <Text className="text-lg font-sans-bold text-text-primary mb-md">
                   {previewDay.name}
                 </Text>
-                <View className="gap-sm mb-lg">
-                  {previewDay.exercises.map((ex) => (
-                    <View
-                      key={ex.id}
-                      className="flex-row items-center gap-md py-sm"
-                    >
-                      <MuscleChip muscleGroup={ex.muscleGroup} />
-                      <Text className="text-sm font-sans text-text-primary flex-1" numberOfLines={1}>
-                        {ex.exerciseName}
-                      </Text>
-                      <Text className="text-sm font-mono text-text-tertiary">
-                        {ex.sets}×{formatRepRange(ex.repsMin, ex.repsMax)}
-                      </Text>
+                {previewDay.isRestDay ? (
+                  <View className="items-center py-xl gap-sm">
+                    <Text className="text-4xl">😴</Text>
+                    <Text className="text-sm font-sans text-text-secondary text-center">
+                      This is a rest day — no workout scheduled.
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <View className="gap-sm mb-lg">
+                      {previewDay.exercises.map((ex) => (
+                        <View
+                          key={ex.id}
+                          className="flex-row items-center gap-md py-sm"
+                        >
+                          <MuscleChip muscleGroup={ex.muscleGroup} />
+                          <Text className="text-sm font-sans text-text-primary flex-1" numberOfLines={1}>
+                            {ex.exerciseName}
+                          </Text>
+                          <Text className="text-sm font-mono text-text-tertiary">
+                            {ex.sets}×{formatRepRange(ex.repsMin, ex.repsMax)}
+                          </Text>
+                        </View>
+                      ))}
                     </View>
-                  ))}
-                </View>
-                <Button
-                  title={t('common.start')}
-                  onPress={() => {
-                    previewSheetRef.current?.dismiss();
-                    if (previewRoutineId) {
-                      router.push({
-                        pathname: '/workout/active',
-                        params: { routineId: previewRoutineId, dayId: previewDay.id },
-                      });
-                    }
-                  }}
-                  variant="primary"
-                  size="lg"
-                />
+                    <Button
+                      title={t('common.start')}
+                      onPress={() => {
+                        previewSheetRef.current?.dismiss();
+                        if (previewRoutineId) {
+                          router.push({
+                            pathname: '/workout/active',
+                            params: { routineId: previewRoutineId, dayId: previewDay.id },
+                          });
+                        }
+                      }}
+                      variant="primary"
+                      size="lg"
+                    />
+                  </>
+                )}
               </>
             ) : null}
           </BottomSheetView>

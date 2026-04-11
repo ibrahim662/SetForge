@@ -24,4 +24,18 @@ export interface WorkoutRepository {
     limit: number,
   ): Promise<Array<{ date: string; volumeKg: number }>>;
   updateSessionNote(sessionId: string, note: string): Promise<void>;
+  getMaxWeightForExercise(exerciseId: string): Promise<number>;
+  getPreviousBestSet(exerciseId: string, excludeSessionId: string): Promise<{ weightKg: number; reps: number; achievedAt: number } | null>;
+  getLastLoggedSetsForExercise(exerciseId: string): Promise<{
+    sets: Array<{ weightKg: number; reps: number; isWarmup: boolean; setType?: string }>;
+    notes: string;
+    notesPinned: boolean;
+  } | null>;
+  getSessionsForExercise(exerciseId: string, limit?: number): Promise<Array<{
+    sessionId: string;
+    date: number;
+    sets: Array<{ weightKg: number; reps: number; isWarmup: boolean }>;
+    maxWeight: number;
+    totalVolume: number;
+  }>>;
 }

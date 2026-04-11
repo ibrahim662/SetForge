@@ -5,8 +5,8 @@ export const LoggedSetSchema = z.object({
   weightKg: z.number().nonnegative(),
   reps: z.number().int().nonnegative(),
   completedAt: z.number(),
-  isPR: z.boolean(),
-  isWarmup: z.boolean(),
+  isPR: z.boolean().optional().default(false),
+  isWarmup: z.boolean().optional().default(false),
   setType: z.enum(['working', 'warmup', 'dropset', 'failure']).optional(),
 });
 
@@ -46,7 +46,7 @@ export const ExerciseTemplateSchema = z.object({
   repsMin: z.number().int().positive(),
   repsMax: z.number().int().positive(),
   defaultWeightKg: z.number().nonnegative().nullable(),
-  restSeconds: z.number().int().nonnegative(),
+  restSeconds: z.number().int().nonnegative().optional(),
   notes: z.string(),
   order: z.number().int().nonnegative(),
 });
@@ -58,6 +58,7 @@ export const WorkoutDaySchema = z.object({
   focus: z.string().optional(),
   exercises: z.array(ExerciseTemplateSchema),
   dayIndex: z.number().int().nonnegative(),
+  isRestDay: z.boolean().optional().default(false),
 });
 
 export const RoutineTemplateSchema = z.object({
@@ -75,6 +76,7 @@ export const ExerciseSchema = z.object({
   name: z.string(),
   muscleGroup: z.string(),
   secondaryMuscles: z.array(z.string()).default([]),
+  customMuscles: z.array(z.string()).optional(),
   equipment: z.string(),
   notes: z.string(),
   instructions: z.array(z.string()).default([]),
@@ -95,6 +97,7 @@ export const AppSettingsSchema = z.object({
   defaultRestSeconds: z.number().int().positive(),
   theme: z.enum(['light', 'dark', 'system']),
   hapticEnabled: z.boolean(),
+  restTimerCountdownBuzz: z.boolean().optional().default(true),
   claudeApiKey: z.string(),
   language: z.enum(['en', 'fr', 'ar']),
   notificationsPermission: z.enum(['granted', 'denied', 'undetermined']).optional(),

@@ -6,13 +6,15 @@ import { generateId } from '@/shared/utils/generateId';
 import { useRestTimerStore } from '@/features/workout/store/restTimerStore';
 import { useWorkoutRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { useTheme } from '@/shared/design/theme';
 import { MuscleChip, Badge } from '@/shared/components/ui/Badge';
 import { AnimatedPressable } from '@/shared/components/ui/AnimatedPressable';
 import { showToast } from '@/shared/components/ui/Toast';
 import { formatRepRange } from '@/shared/utils/repZone';
-import { isPRSet, calculateE1RM } from '@/shared/utils/prDetection';
+import { formatDate } from '@/shared/utils/formatDate';
 import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
-import { displayWeight } from '@/shared/utils/formatWeight';
+import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
+import { displayWeight, formatWeight } from '@/shared/utils/formatWeight';
 import { SetRow } from '@/features/workout/components/SetRow';
 import type { ActiveExercise, LoggedSet, SetType } from '@/shared/types';
 const MUSCLE_BORDER: Record<string, string> = {
@@ -40,6 +42,7 @@ export interface ExerciseCardProps {
   onStartRest: (seconds: number, name: string, setLabel?: string) => void;
   onUpdateSetType: (ei: number, si: number, setType: SetType) => void;
   onUpdateNotes: (ei: number, notes: string, pinned: boolean) => void;
+  onUpdateExerciseRest: (ei: number, seconds: number) => void;
 }
 
 export const ExerciseCard = React.memo(function ExerciseCard({
@@ -47,18 +50,32 @@ export const ExerciseCard = React.memo(function ExerciseCard({
   onCompleteSet, onUncompleteSet, onAddSet, onInsertSetAfter,
   onRemoveSet, onUpdateWeight, onUpdateReps,
   onSkipExercise, onUnskipExercise, onRemoveExercise, onStartRest, onUpdateSetType, onUpdateNotes,
+  onUpdateExerciseRest,
 }: ExerciseCardProps) {
   const { t } = useTranslation();
+  const { tokens } = useTheme();
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
   const workoutRepo = useWorkoutRepository();
   const restTimerActive = useRestTimerStore((s) => s.isActive);
   const [showNotes, setShowNotes] = useState(false);
+  // Session-only rest timer override state
+  const [restModalVisible, setRestModalVisible] = useState(false);
+  const [restInputText, setRestInputText] = useState('');
   const [noteText, setNoteText] = useState(exercise.notes || '');
   const [notesPinned, setNotesPinned] = useState(exercise.notesPinned ?? false);
   const borderColor = MUSCLE_BORDER[exercise.muscleGroup] ?? '#8A8A8A';
   const menuButtonRef = useRef<View>(null);
   const [menuVisible, setMenuVisible] = useState(false);
   const [menuLayout, setMenuLayout] = useState({ x: 0, y: 0 });
+
+  const [prModalVisible, setPrModalVisible] = useState(false);
+  const [prevPRContext, setPrevPRContext] = useState<{ weightKg: number; reps: number; achievedAt: number } | null>(null);
+
+  // Tracks the highest weight completed in this exercise during the current session.
+  // Stored in component state so it never decreases when a set is uncompleted.
+  const [sessionWeightCeiling, setSessionWeightCeiling] = useState(() =>
+    exercise.completedSets.filter(s => s.completedAt > 0).reduce((max, s) => Math.max(max, s.weightKg), 0)
+  );
 
   const handleOpenMenu = useCallback(() => {
     menuButtonRef.current?.measureInWindow((x, y, _w, h) => {
@@ -67,43 +84,66 @@ export const ExerciseCard = React.memo(function ExerciseCard({
     });
   }, []);
 
-  // Sync local note state when this cell is recycled by FlashList and receives
-  // a different exercise. Never use exerciseIndex — always key on exerciseId.
+  // Sync local note state and reset the PR ceiling when this cell is recycled
+  // by FlashList for a different exercise. Never use exerciseIndex — always key on exerciseId.
   React.useEffect(() => {
     setNoteText(exercise.notes || '');
     setNotesPinned(exercise.notesPinned ?? false);
+    setSessionWeightCeiling(
+      exercise.completedSets.filter(s => s.completedAt > 0).reduce((max, s) => Math.max(max, s.weightKg), 0)
+    );
   }, [exercise.exerciseId]);  // eslint-disable-line react-hooks/exhaustive-deps
 
 
 
   const doComplete = useCallback(
     async (setIndex: number) => {
-      const set = exercise.completedSets[setIndex];
+      // Read set data directly from the store at call time, not from the captured
+      // `exercise` prop — the prop may be stale if onUpdateWeight fired in the same
+      // event cycle as this completion (e.g. TextInput onEndEditing + button onPress).
+      const liveExercise = useActiveSessionStore.getState().session?.exercises[exerciseIndex];
+      const set = liveExercise?.completedSets[setIndex];
       if (!set) return;
-      const pr = await workoutRepo.getPersonalRecord(exercise.exerciseId);
-      const isNewPR = isPRSet(set.weightKg, set.reps, pr ? { weightKg: pr.weightKg, reps: pr.reps } : null);
+
+      // Historical max from saved sessions + session ceiling (never decreases on uncomplete).
+      const historicalMax = await workoutRepo.getMaxWeightForExercise(exercise.exerciseId);
+      const currentMax = Math.max(historicalMax, sessionWeightCeiling);
+      const isNewPR = set.weightKg > 0 && set.weightKg > currentMax;
+
+      if (__DEV__) {
+        console.log(
+          `[PR] ${exercise.exerciseName} set #${setIndex + 1}: ` +
+          `weight=${set.weightKg}kg reps=${set.reps} | ` +
+          `historicalMax=${historicalMax} sessionCeiling=${sessionWeightCeiling} ` +
+          `currentMax=${currentMax} → isNewPR=${isNewPR}`
+        );
+      }
+
+      // Raise the ceiling immediately so subsequent sets in this session compare correctly.
+      if (isNewPR) {
+        setSessionWeightCeiling(set.weightKg);
+      }
+
       const setId = set.id || generateId();
       onCompleteSet(exerciseIndex, setIndex, { completedAt: Date.now(), isPR: isNewPR, id: setId });
+
       if (isNewPR) {
-        const sessionId = useActiveSessionStore.getState().session?.sessionId ?? '';
-        await workoutRepo.savePersonalRecord({
-          exerciseId: exercise.exerciseId, exerciseName: exercise.exerciseName,
-          weightKg: set.weightKg, reps: set.reps,
-          e1rm: calculateE1RM(set.weightKg, set.reps), achievedAt: Date.now(), sessionId,
-        });
-      }
-      if (isNewPR && hapticEnabled) {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        if (hapticEnabled) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        const currentSessionId = useActiveSessionStore.getState().session?.sessionId ?? '';
+        workoutRepo.getPreviousBestSet(exercise.exerciseId, currentSessionId).then(setPrevPRContext);
       } else if (hapticEnabled) {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       }
-      const completedCount = exercise.completedSets.filter((s) => s.completedAt > 0).length;
-      const totalSets = exercise.completedSets.length;
+      const liveCompleted = liveExercise?.completedSets ?? [];
+      const completedCount = liveCompleted.filter((s) => s.completedAt > 0).length;
+      const totalSets = liveCompleted.length;
       const setLabel = `Set ${completedCount} · ${totalSets} sets`;
-      onStartRest(exercise.restSeconds || defaultRestSeconds, exercise.exerciseName, setLabel);
+      onStartRest(exercise.restSeconds, exercise.exerciseName, setLabel);
     },
-    [exercise, exerciseIndex, onCompleteSet, onStartRest, defaultRestSeconds, hapticEnabled, workoutRepo],
+    [exercise, exerciseIndex, onCompleteSet, onStartRest, hapticEnabled, workoutRepo, sessionWeightCeiling],
   );
 
   const handleToggleComplete = useCallback(
@@ -171,9 +211,11 @@ export const ExerciseCard = React.memo(function ExerciseCard({
         >
           <View className="flex-row items-center justify-between">
             <View>
-              <Text className="text-base font-sans-bold text-text-secondary" style={{ textDecorationLine: 'line-through' }}>
-                {exercise.exerciseName}
-              </Text>
+              <Pressable onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}>
+                <Text className="text-base font-sans-bold text-text-secondary" style={{ textDecorationLine: 'line-through' }}>
+                  {exercise.exerciseName}
+                </Text>
+              </Pressable>
               <Text className="text-xs font-sans text-warning">Skipped</Text>
             </View>
             <Pressable
@@ -196,9 +238,20 @@ export const ExerciseCard = React.memo(function ExerciseCard({
       >
         {/* 56pt header */}
         <View className="flex-row items-center px-md gap-sm" style={{ height: 56 }}>
-          <Text className="text-lg font-sans-bold text-text-primary flex-1" numberOfLines={1}>
-            {exercise.exerciseName}
-          </Text>
+          <Pressable
+            onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}
+            className="flex-1"
+            hitSlop={{ top: 4, bottom: 4 }}
+          >
+            <Text className="text-lg font-sans-bold text-text-primary" numberOfLines={1}>
+              {exercise.exerciseName}
+            </Text>
+          </Pressable>
+          {exercise.completedSets.some(s => s.isPR) && (
+            <Pressable onPress={() => setPrModalVisible(true)} className="bg-accent px-[6px] py-[2px] rounded mr-xs flex-row justify-center items-center">
+              <Text className="text-[10px] text-bg-primary font-sans-bold pt-[1px]">🏆 PR</Text>
+            </Pressable>
+          )}
           <MuscleChip muscleGroup={exercise.muscleGroup} />
           <Pressable
             onPress={handleOpenMenu}
@@ -217,12 +270,24 @@ export const ExerciseCard = React.memo(function ExerciseCard({
               <View
                 style={{
                   position: 'absolute', left: menuLayout.x - 140, top: menuLayout.y,
-                  backgroundColor: '#2A2A2A', borderRadius: 12, paddingVertical: 6, minWidth: 170,
+                  backgroundColor: tokens['bg-secondary'],
+                  borderRadius: 12, paddingVertical: 6, minWidth: 170,
                   elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
                   shadowOpacity: 0.45, shadowRadius: 10,
-                  borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+                  borderWidth: 1, borderColor: tokens['border-default'],
                 }}
               >
+                <Pressable
+                  onPress={() => {
+                    setMenuVisible(false);
+                    setRestInputText(String(exercise.restSeconds));
+                    setRestModalVisible(true);
+                  }}
+                  className="flex-row items-center px-sm py-xs"
+                  style={{ gap: 10 }}
+                >
+                  <Text className="text-sm font-sans text-text-secondary flex-1">🕐 Set rest timer</Text>
+                </Pressable>
                 <Pressable
                   onPress={() => {
                     setMenuVisible(false);
@@ -338,6 +403,102 @@ export const ExerciseCard = React.memo(function ExerciseCard({
           </View>
         ) : null}
       </View>
+
+      {/* Set rest timer — session-only override */}
+      {restModalVisible && (
+        <Modal transparent animationType="fade" visible={restModalVisible} onRequestClose={() => setRestModalVisible(false)}>
+          <View className="flex-1 bg-bg-overlay items-center justify-center p-lg">
+            <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setRestModalVisible(false)} />
+            <View className="bg-bg-secondary w-full max-w-[320px] rounded-2xl p-xl border border-border-strong">
+              <Text className="text-base font-sans-bold text-text-primary mb-xs">🕐 Set rest timer</Text>
+              <Text className="text-xs font-sans text-text-tertiary mb-md">
+                Seconds for this exercise only. Resets next session.
+              </Text>
+              <TextInput
+                value={restInputText}
+                onChangeText={setRestInputText}
+                keyboardType="number-pad"
+                className="bg-bg-tertiary rounded-xl px-md py-sm text-lg text-text-primary text-center font-mono mb-md border border-border-default"
+                placeholder={String(defaultRestSeconds)}
+                placeholderTextColor={tokens['text-tertiary']}
+                selectTextOnFocus
+                autoFocus
+              />
+              <View className="flex-row gap-sm">
+                <Pressable
+                  onPress={() => setRestModalVisible(false)}
+                  className="flex-1 py-sm rounded-xl bg-bg-tertiary items-center"
+                >
+                  <Text className="text-sm font-sans-medium text-text-secondary">Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const n = parseInt(restInputText, 10);
+                    if (!isNaN(n) && n >= 0) {
+                      onUpdateExerciseRest(exerciseIndex, n);
+                    }
+                    setRestModalVisible(false);
+                  }}
+                  className="flex-1 py-sm rounded-xl bg-accent items-center"
+                >
+                  <Text className="text-sm font-sans-bold text-bg-primary">Save</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {prModalVisible && (
+        <Modal transparent animationType="fade" visible={prModalVisible} onRequestClose={() => setPrModalVisible(false)}>
+          <View className="flex-1 bg-bg-overlay items-center justify-center p-lg">
+            <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setPrModalVisible(false)} />
+            <View className="bg-bg-secondary w-full max-w-[400px] rounded-3xl p-xl shadow-lg border border-border-strong" style={{ borderTopWidth: 2, borderTopColor: '#FBBF24' }}>
+              <Text className="text-xl font-sans-bold text-text-primary mb-lg text-center">🏆 New Personal Record</Text>
+              
+              {(() => {
+                let bestSet: LoggedSet | null = null;
+                for (const set of exercise.completedSets) {
+                  if (set.isPR) {
+                    if (!bestSet || set.weightKg > bestSet.weightKg || (set.weightKg === bestSet.weightKg && set.reps > bestSet.reps)) {
+                      bestSet = set;
+                    }
+                  }
+                }
+                
+                if (!bestSet) return null;
+                
+                let diffText = 'First time logged';
+                if (prevPRContext) {
+                  const diffWeight = bestSet.weightKg - prevPRContext.weightKg;
+                  if (diffWeight > 0) {
+                    diffText = `+${displayWeight(diffWeight, weightUnit)} ${weightUnit} heavier`;
+                  } else if (bestSet.reps > prevPRContext.reps) {
+                    diffText = `+${bestSet.reps - prevPRContext.reps} reps more`;
+                  } else {
+                    diffText = `Beat previous record`; // edge case
+                  }
+                  if (prevPRContext.achievedAt) {
+                    diffText += ` than ${formatDate(prevPRContext.achievedAt)}`;
+                  }
+                }
+
+                return (
+                  <View className="bg-bg-tertiary rounded-xl p-md mb-md border border-border-subtle">
+                    <Text className="text-base font-sans-bold text-text-primary mb-xs">{exercise.exerciseName}</Text>
+                    <Text className="text-lg font-mono-medium text-warning mb-xs">{formatWeight(bestSet.weightKg, weightUnit)} × {bestSet.reps}</Text>
+                    <Text className="text-xs font-sans text-success">{diffText}</Text>
+                  </View>
+                );
+              })()}
+
+              <Pressable onPress={() => setPrModalVisible(false)} className="bg-bg-tertiary py-md rounded-xl items-center mt-md border border-border-default">
+                <Text className="font-sans-bold text-text-primary">Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 });
