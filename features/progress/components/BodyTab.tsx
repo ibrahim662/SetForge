@@ -9,6 +9,22 @@ import { formatDateCompact } from '@/shared/utils/formatDate';
 import { useTheme } from '@/shared/design/theme';
 import type { BodyWeightEntry, WeightUnit } from '@/shared/types';
 
+function paddedYDomain(values: number[]): [number, number] | undefined {
+  if (values.length === 0) return undefined;
+
+  const yMin = Math.min(...values);
+  const yMax = Math.max(...values);
+
+  if (yMin === yMax) {
+    const delta = Math.max(Math.abs(yMin) * 0.1, 1);
+    return [yMin - delta, yMax + delta];
+  }
+
+  const minBound = yMin >= 0 ? yMin * 0.9 : yMin * 1.1;
+  const maxBound = yMax >= 0 ? yMax * 1.1 : yMax * 0.9;
+  return [minBound, maxBound];
+}
+
 interface BodyTabProps {
   entries: BodyWeightEntry[];
   weightUnit: WeightUnit;
@@ -28,6 +44,8 @@ export const BodyTab = React.memo(function BodyTab({
 }: BodyTabProps) {
   const [inputValue, setInputValue] = useState('');
   const { tokens } = useTheme();
+  const chartHorizontalPadding = 24;
+  const chartVerticalPadding = 20;
 
   // Chart data — chronological weight points (oldest → newest)
   const { chartData, chartDates } = useMemo(() => {
@@ -39,6 +57,10 @@ export const BodyTab = React.memo(function BodyTab({
     const dates = ordered.map((e) => e.date);
     return { chartData: data, chartDates: dates };
   }, [entries, weightUnit]);
+  const chartYDomain = useMemo(
+    () => paddedYDomain(chartData.map((point) => point.y)),
+    [chartData],
+  );
 
   // Chart press state
   const { state: pressState, isActive } = useChartPressState({ x: 0, y: { y: 0 } });
@@ -148,12 +170,14 @@ export const BodyTab = React.memo(function BodyTab({
               </Text>
             </View>
           ) : null}
-          <View style={{ height: 140 }}>
+          <View style={{ height: 140, overflow: 'visible' }}>
             <CartesianChart
               data={chartData}
               xKey="x"
               yKeys={['y']}
-              padding={{ left: 8, right: 8, top: 8, bottom: 8 }}
+              padding={{ left: chartHorizontalPadding, right: chartHorizontalPadding, top: 8, bottom: 8 }}
+              domainPadding={{ left: chartHorizontalPadding, right: chartHorizontalPadding, top: chartVerticalPadding, bottom: chartVerticalPadding }}
+              domain={chartYDomain ? { y: chartYDomain } : undefined}
               chartPressState={pressState}
             >
               {({ points }) => (

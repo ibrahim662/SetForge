@@ -12,6 +12,7 @@ import Svg, { Path } from 'react-native-svg';
 import { BlurView } from 'expo-blur';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useTheme } from '@/shared/design/theme';
+import { getStartupBackgroundColorSync } from '@/shared/design/startupTheme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -316,6 +317,8 @@ const styles = StyleSheet.create({
 
 // ─── Layout ──────────────────────────────────────────────────────────
 export default function TabLayout() {
+  const startupBg = getStartupBackgroundColorSync();
+
   return (
     <Tabs
       tabBar={(props) => <ForgeTabBar {...props} />}
@@ -323,6 +326,7 @@ export default function TabLayout() {
         headerShown: false,
         freezeOnBlur: true,
         animation: 'fade',
+        sceneStyle: { backgroundColor: startupBg },
       }}
     >
       <Tabs.Screen name="index" />

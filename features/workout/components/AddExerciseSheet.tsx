@@ -1,5 +1,5 @@
-import React, { forwardRef, useImperativeHandle, useRef, useState, useCallback, useMemo } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView } from 'react-native';
+import React, { forwardRef, useImperativeHandle, useRef, useState, useCallback, useMemo, useEffect } from 'react';
+import { View, Text, TextInput, Pressable, ScrollView, BackHandler, Platform } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -33,15 +33,19 @@ export interface AddExerciseSheetHandle {
 
 interface AddExerciseSheetProps {
   onSelectExercise: (exercise: Exercise) => void;
+  title?: string;
+  showCreateTab?: boolean;
 }
 
 export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSheetProps>(
-  function AddExerciseSheet({ onSelectExercise }, ref) {
+  function AddExerciseSheet({ onSelectExercise, title = 'Add Exercise', showCreateTab = true }, ref) {
     const sheetRef = useRef<BottomSheetModal>(null);
     const insets = useSafeAreaInsets();
+    const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState('');
     const debouncedQuery = useDebounce(query, 300);
     const [activeTab, setActiveTab] = useState<'search' | 'create'>('search');
+    const [muscleFilters, setMuscleFilters] = useState<MuscleGroup[]>([]);
     const [formName, setFormName] = useState('');
     const [formMuscles, setFormMuscles] = useState<MuscleGroup[]>(['Chest']);
     const [formEquipment, setFormEquipment] = useState<Equipment>('barbell');
@@ -52,25 +56,86 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
     const setExercises = useExerciseCacheStore((s) => s.setExercises);
     const exerciseRepo = useExerciseRepository();
 
+    const PICKER_MUSCLES: MuscleGroup[] = [
+      'Chest', 'Back', 'Shoulders', 'Triceps', 'Biceps',
+      'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Abs',
+    ];
+
+    const toggleMuscle = useCallback((mg: MuscleGroup) => {
+      setMuscleFilters((prev) =>
+        prev.includes(mg) ? prev.filter((m) => m !== mg) : [...prev, mg],
+      );
+    }, []);
+
     useImperativeHandle(ref, () => ({
       open: () => {
         setQuery('');
+        setMuscleFilters([]);
         setActiveTab('search');
+        setIsOpen(true);
         sheetRef.current?.present();
       },
     }));
 
     const filtered = useMemo(() => {
-      if (!query.trim()) return exercises.slice(0, 50);
-      // Word-based: every word must appear somewhere in the exercise name.
-      const words = debouncedQuery.toLowerCase().split(/\s+/).filter(Boolean);
-      return exercises.filter((e) => {
-        const name = e.name.toLowerCase();
-        return words.every((w) => name.includes(w));
-      }).slice(0, 50);
-    }, [exercises, debouncedQuery, query]);
+      let result = exercises;
+      // Muscle filter (multi-select)
+      if (muscleFilters.length > 0) {
+        result = result.filter((e) => {
+          if (e.isCustom && e.customMuscles && e.customMuscles.length > 0) {
+            return e.customMuscles.some((m) => muscleFilters.includes(m));
+          }
+          return muscleFilters.includes(e.muscleGroup);
+        });
+      }
+      // Text filter
+      if (query.trim()) {
+        const words = debouncedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+        result = result.filter((e) => {
+          const name = e.name.toLowerCase();
+          return words.every((w) => name.includes(w));
+        });
+      }
+      return result;
+    }, [exercises, debouncedQuery, query, muscleFilters]);
 
-    const handleDismiss = useCallback(() => sheetRef.current?.dismiss(), []);
+    // Snap points: 30% / 60% (default) / 90%.
+    // When the search tab shows no results, collapse to [60%, 90%] so the sheet
+    // never shrinks below 60% with an empty list.
+    const isEmpty = activeTab === 'search' && filtered.length === 0 && (query.trim() !== '' || muscleFilters.length > 0);
+    const snapPoints = useMemo(
+      () => (isEmpty ? ['60%', '90%'] : ['30%', '60%', '90%']),
+      [isEmpty],
+    );
+    // Default to index 1 (60%) when there are results; index 0 (60%) when empty
+    // — both map to the same visual position.
+    const initialSnapIndex = isEmpty ? 0 : 1;
+
+    // When results disappear (user typed a query that matches nothing), snap
+    // back to the minimum allowed position so the empty state is centred.
+    useEffect(() => {
+      if (isEmpty) {
+        sheetRef.current?.snapToIndex(0);
+      }
+    }, [isEmpty]);
+
+    const handleDismiss = useCallback(() => {
+      setIsOpen(false);
+      sheetRef.current?.dismiss();
+    }, []);
+
+    useEffect(() => {
+      if (Platform.OS !== 'android' || !isOpen) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        handleDismiss();
+        return true;
+      });
+      return () => sub.remove();
+    }, [isOpen, handleDismiss]);
+
+    const handleSheetChange = useCallback((index: number) => {
+      setIsOpen(index >= 0);
+    }, []);
 
     const renderBackdrop = useCallback(
       (props: BottomSheetBackdropProps) => <BlurBackdrop {...props} onPress={handleDismiss} />,
@@ -126,8 +191,10 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
     return (
       <BottomSheetModal
         ref={sheetRef}
-        snapPoints={['85%']}
+        snapPoints={snapPoints}
+        index={initialSnapIndex}
         enablePanDownToClose
+        onChange={handleSheetChange}
         backdropComponent={renderBackdrop}
         style={sheetVars}
         backgroundStyle={{ backgroundColor: '#1A1A1A' }}
@@ -137,30 +204,32 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
       >
         {/* Header + tab toggle — direct child so scroll components inherit the gesture context */}
           <View className="px-lg py-md border-b border-border-default">
-            <Text className="text-base font-sans-bold text-text-inverse mb-md">Add Exercise</Text>
+            <Text className="text-base font-sans-bold text-text-inverse mb-md">{title}</Text>
             <View className="flex-row bg-bg-tertiary rounded-xl p-xs">
               <Pressable
                 onPress={() => setActiveTab('search')}
-                className={`flex-1 py-xs rounded-lg items-center ${activeTab === 'search' ? 'bg-bg-secondary' : ''}`}
+                className={`${showCreateTab ? 'flex-1' : 'flex'} py-xs rounded-lg items-center ${activeTab === 'search' ? 'bg-bg-secondary' : ''}`}
               >
                 <Text className={`text-xs font-sans-medium ${activeTab === 'search' ? 'text-text-primary' : 'text-text-tertiary'}`}>
                   Library
                 </Text>
               </Pressable>
-              <Pressable
-                onPress={() => setActiveTab('create')}
-                className={`flex-1 py-xs rounded-lg items-center ${activeTab === 'create' ? 'bg-bg-secondary' : ''}`}
-              >
-                <Text className={`text-xs font-sans-medium ${activeTab === 'create' ? 'text-text-primary' : 'text-text-tertiary'}`}>
-                  Create Custom
-                </Text>
-              </Pressable>
+              {showCreateTab ? (
+                <Pressable
+                  onPress={() => setActiveTab('create')}
+                  className={`flex-1 py-xs rounded-lg items-center ${activeTab === 'create' ? 'bg-bg-secondary' : ''}`}
+                >
+                  <Text className={`text-xs font-sans-medium ${activeTab === 'create' ? 'text-text-primary' : 'text-text-tertiary'}`}>
+                    Create Custom
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
 
           {activeTab === 'search' ? (
             <>
-              <View className="px-lg pt-sm pb-md">
+              <View className="px-lg pt-sm pb-xs">
                 <TextInput
                   className="bg-bg-tertiary rounded-xl px-md py-sm text-sm text-text-primary font-sans"
                   placeholder="Search exercises..."
@@ -170,6 +239,33 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
                   autoFocus
                 />
               </View>
+              {/* Muscle filter chips — multi-select */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexGrow: 0, flexShrink: 0 }}
+                className="mb-xs"
+                contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}
+              >
+                <Pressable
+                  onPress={() => setMuscleFilters([])}
+                  className={`h-[26px] px-[10px] rounded-full items-center justify-center ${muscleFilters.length === 0 ? 'bg-accent' : 'bg-bg-tertiary'}`}
+                >
+                  <Text className={`text-[11px] font-sans-medium ${muscleFilters.length === 0 ? 'text-text-inverse' : 'text-text-secondary'}`}>All</Text>
+                </Pressable>
+                {PICKER_MUSCLES.map((mg) => {
+                  const active = muscleFilters.includes(mg);
+                  return (
+                    <Pressable
+                      key={mg}
+                      onPress={() => toggleMuscle(mg)}
+                      className={`h-[26px] px-[10px] rounded-full items-center justify-center ${active ? 'bg-accent' : 'bg-bg-tertiary'}`}
+                    >
+                      <Text className={`text-[11px] font-sans-medium ${active ? 'text-text-inverse' : 'text-text-secondary'}`}>{mg}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
         <BottomSheetFlatList
                 data={filtered}
                 renderItem={renderItem}
@@ -180,7 +276,7 @@ export const AddExerciseSheet = forwardRef<AddExerciseSheetHandle, AddExerciseSh
                 ListEmptyComponent={
                   <View className="items-center pt-2xl px-lg">
                     <Text className="text-sm font-sans text-text-tertiary text-center">
-                      {query.trim() ? `No exercises matching "${query}"` : 'No exercises found'}
+                      {query.trim() || muscleFilters.length > 0 ? 'No matching exercises' : 'No exercises found'}
                     </Text>
                   </View>
                 }

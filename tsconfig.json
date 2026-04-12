@@ -28,7 +28,8 @@
     "nativewind-env.d.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "plugins"
   ],
   "extends": "expo/tsconfig.base"
 }

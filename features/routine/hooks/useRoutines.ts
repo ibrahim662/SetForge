@@ -1,9 +1,11 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useRoutineRepository } from '@/shared/context/RepositoryContext';
 import { useRoutineStore } from '@/features/routine/store/routineStore';
+import { useAppDataEventsStore } from '@/shared/hooks/useAppDataEvents';
 
 export function useRoutines() {
   const repo = useRoutineRepository();
+  const clearTick = useAppDataEventsStore((s) => s.clearTick);
   const routines = useRoutineStore((s) => s.routines);
   const setRoutines = useRoutineStore((s) => s.setRoutines);
   const removeFromStore = useRoutineStore((s) => s.removeRoutine);
@@ -33,6 +35,11 @@ export function useRoutines() {
     },
     [repo, addToStore],
   );
+
+  useEffect(() => {
+    if (clearTick === 0) return;
+    setRoutines([]);
+  }, [clearTick, setRoutines]);
 
   return { routines, load, deleteRoutine, duplicateRoutine };
 }

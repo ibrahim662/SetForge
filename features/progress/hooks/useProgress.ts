@@ -1,9 +1,11 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useProgressRepository } from '@/shared/context/RepositoryContext';
+import { useAppDataEventsStore } from '@/shared/hooks/useAppDataEvents';
 import type { WorkoutSession, PersonalRecord, AsyncState } from '@/shared/types';
 
 export function useProgress() {
   const progressRepo = useProgressRepository();
+  const clearTick = useAppDataEventsStore((s) => s.clearTick);
   const [sessions, setSessions] = useState<AsyncState<WorkoutSession[]>>({
     status: 'idle',
   });
@@ -46,6 +48,12 @@ export function useProgress() {
       });
     }
   }, [progressRepo]);
+
+  useEffect(() => {
+    if (clearTick === 0) return;
+    setSessions({ status: 'success', data: [] });
+    setPrs({});
+  }, [clearTick]);
 
   return { sessions, prs, loadAll };
 }

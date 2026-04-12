@@ -14,8 +14,20 @@ import { EmptyState } from '@/shared/components/ui/EmptyState';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { AnimatedPressable } from '@/shared/components/ui/AnimatedPressable';
 import { FadeInView } from '@/shared/components/ui/FadeInView';
+import { Image } from 'expo-image';
+import Animated, {
+  Easing,
+  useSharedValue,
+  useAnimatedStyle,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { formatRepRange } from '@/shared/utils/repZone';
 import { sheetVars } from '@/shared/design/theme';
+import { darkTokens } from '@/shared/design/tokens';
+import { createDefaultRoutine } from '@/data/defaultRoutine';
+import { useRoutineRepository } from '@/shared/context/RepositoryContext';
 import type { RoutineTemplate, WorkoutDay, WorkoutSession, MuscleGroup } from '@/shared/types';
 
 // ─── Day Card ───────────────────────────────────────────────────────
@@ -88,6 +100,7 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ routineId?: string }>();
+  const routineRepo = useRoutineRepository();
 
   const { routines: allRoutines, load: loadRoutines } = useRoutines();
   const sessions = useWorkoutSessions();
@@ -95,9 +108,12 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
   const [selectedRoutineId, setSelectedRoutineId] = useState<string | null>(
     params.routineId ?? null,
   );
+  const [isSeedingStarter, setIsSeedingStarter] = useState(false);
+  const [motivationIndex, setMotivationIndex] = useState(0);
   const previewSheetRef = useRef<BottomSheetModal>(null);
   const [previewDay, setPreviewDay] = useState<WorkoutDay | null>(null);
   const [previewRoutineId, setPreviewRoutineId] = useState<string | null>(null);
+  const pulse = useSharedValue(1);
 
   const handleDismissSheet = useCallback(() => previewSheetRef.current?.dismiss(), []);
 
@@ -106,10 +122,44 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
     [handleDismissSheet],
   );
 
+  const loadingLines = useMemo(
+    () => [
+      t('workout.starterLoadingLine1'),
+      t('workout.starterLoadingLine2'),
+      t('workout.starterLoadingLine3'),
+      t('workout.starterLoadingLine4'),
+    ],
+    [t],
+  );
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pulse.value }],
+    opacity: 1.25 - pulse.value * 0.35,
+  }));
+
   useEffect(() => {
     loadRoutines();
     sessions.load();
   }, []);
+
+  useEffect(() => {
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(1.1, { duration: 700, easing: Easing.inOut(Easing.ease) }),
+        withTiming(1, { duration: 700, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
+    );
+  }, [pulse]);
+
+  useEffect(() => {
+    if (!isSeedingStarter) return;
+    const id = setInterval(() => {
+      setMotivationIndex((prev) => (prev + 1) % loadingLines.length);
+    }, 1500);
+    return () => clearInterval(id);
+  }, [isSeedingStarter, loadingLines.length]);
 
   // Select first routine if none selected
   useEffect(() => {
@@ -139,6 +189,73 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
     [],
   );
 
+  const seedStarterRoutine = useCallback(async () => {
+    const existing = await routineRepo.getRoutines();
+    if (existing.length === 0) {
+      await routineRepo.saveRoutine(createDefaultRoutine());
+    }
+    await loadRoutines();
+  }, [routineRepo, loadRoutines]);
+
+  const minimumDelay = useCallback(
+    (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    [],
+  );
+
+  const handleUseStarterPlan = useCallback(async () => {
+    if (isSeedingStarter) return;
+    setMotivationIndex(0);
+    setIsSeedingStarter(true);
+    try {
+      await Promise.all([seedStarterRoutine(), minimumDelay(2000)]);
+      router.replace('/(tabs)/workout');
+    } finally {
+      setIsSeedingStarter(false);
+    }
+  }, [isSeedingStarter, minimumDelay, router, seedStarterRoutine]);
+
+  if (isSeedingStarter) {
+    return (
+      <ErrorBoundary>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: darkTokens['bg-primary'],
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 24,
+            gap: 18,
+          }}
+        >
+          <View style={{ width: 110, height: 110, alignItems: 'center', justifyContent: 'center' }}>
+            <Animated.View
+              style={[
+                {
+                  position: 'absolute',
+                  width: 92,
+                  height: 92,
+                  borderRadius: 46,
+                  backgroundColor: darkTokens['accent-muted'],
+                },
+                pulseStyle,
+              ]}
+            />
+            <Image
+              source={require('@/assets/images/setforge-icon-dark.png')}
+              style={{ width: 58, height: 58 }}
+              contentFit="contain"
+            />
+          </View>
+
+          <Text className="text-2xl font-sans-bold text-text-primary">SetForge</Text>
+          <Text className="text-sm font-sans text-text-secondary text-center">
+            {loadingLines[motivationIndex]}
+          </Text>
+        </View>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <View style={{ flex: 1 }}>
@@ -154,8 +271,8 @@ const WorkoutScreen = React.memo(function WorkoutScreen() {
           <EmptyState
             title={t('workout.noRoutines')}
             message={t('empty.routines')}
-            actionLabel={t('workout.createRoutine')}
-            onAction={() => router.push('/routine/new')}
+            actionLabel={t('workout.usePplStarterPlan')}
+            onAction={handleUseStarterPlan}
           />
         ) : (
           <>

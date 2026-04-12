@@ -73,7 +73,6 @@ export const useActiveSessionStore = create<ActiveSessionStore>((set) => ({
 
   insertSetAfter: (exerciseIndex, afterSetIndex) =>
     set((state) => {
-      console.log('[insertSetAfter] exerciseIndex=', exerciseIndex, 'afterSetIndex=', afterSetIndex);
       if (!state.session) return state;
       const exercises = [...state.session.exercises];
       const exercise = exercises[exerciseIndex];

@@ -11,6 +11,11 @@ import {
   updateWorkoutNotificationAsync,
   stopWorkoutNotificationAsync,
 } from '@/features/workout/services/workoutNotification';
+import {
+  consumeLastStoppedWorkoutElapsedSeconds,
+  getWorkoutElapsedSecondsFromForegroundService,
+  updateWorkoutForegroundSets,
+} from '@/features/workout/services/workoutForegroundService';
 import type {
   WorkoutDay,
   ActiveExercise,
@@ -41,16 +46,8 @@ export function useActiveSession() {
       if (session) {
         const next = session.elapsedSeconds + 1;
         useActiveSessionStore.getState().updateElapsed(next);
-        // Update the Android workout notification every 10 seconds.
-        if (Platform.OS === 'android' && next % 10 === 0) {
-          const completedSets = session.exercises.reduce(
-            (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
-            0,
-          );
-          void updateWorkoutNotificationAsync(
-            session.dayName, next, completedSets, session.routineId, session.dayId,
-          );
-        }
+        // Native foreground service updates elapsed time on its own 1s tick.
+        // No JS-driven notification update needed here.
       }
     }, 1000);
   }, []);
@@ -82,17 +79,6 @@ export function useActiveSession() {
         const session = useActiveSessionStore.getState().session;
         if (session) {
           workoutRepo.saveActiveSession(session);
-          // Refresh notification content before JS thread goes to sleep.
-          if (Platform.OS === 'android') {
-            const completedSets = session.exercises.reduce(
-              (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
-              0,
-            );
-            void updateWorkoutNotificationAsync(
-              session.dayName, session.elapsedSeconds, completedSets,
-              session.routineId, session.dayId,
-            );
-          }
         }
       } else if (nextState === 'active' && backgroundTimestamp.current) {
         const elapsed = Math.floor(
@@ -104,16 +90,13 @@ export function useActiveSession() {
           const newElapsed = session.elapsedSeconds + elapsed;
           useActiveSessionStore.getState().updateElapsed(newElapsed);
           startTimer();
-          // Update notification with recalculated elapsed time.
+          // Update the set count in the foreground service notification on resume.
           if (Platform.OS === 'android') {
             const completedSets = session.exercises.reduce(
               (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
               0,
             );
-            void updateWorkoutNotificationAsync(
-              session.dayName, newElapsed, completedSets,
-              session.routineId, session.dayId,
-            );
+            updateWorkoutForegroundSets(completedSets);
           }
         }
       }
@@ -150,19 +133,29 @@ export function useActiveSession() {
         existing.routineId === routineId &&
         existing.dayId === day.id
       ) {
-        store.setSession(existing);
+        const nativeElapsed = await getWorkoutElapsedSecondsFromForegroundService();
+        const stoppedElapsed = nativeElapsed === null
+          ? await consumeLastStoppedWorkoutElapsedSeconds(existing.sessionId)
+          : null;
+        const restoredElapsed = nativeElapsed ?? stoppedElapsed ?? existing.elapsedSeconds;
+        const restoredSession: ActiveSessionState = {
+          ...existing,
+          elapsedSeconds: restoredElapsed,
+        };
+
+        store.setSession(restoredSession);
         startTimer();
         if (Platform.OS === 'android') {
-          const completedSets = existing.exercises.reduce(
+          const completedSets = restoredSession.exercises.reduce(
             (acc, ex) => acc + ex.completedSets.filter((s) => s.completedAt > 0).length,
             0,
           );
           void startWorkoutNotificationAsync(
-            existing.dayName, existing.elapsedSeconds, completedSets,
-            existing.routineId, existing.dayId,
+            restoredSession.dayName, restoredSession.elapsedSeconds, completedSets,
+            restoredSession.routineId, restoredSession.dayId, restoredSession.sessionId,
           );
         }
-        return existing;
+        return restoredSession;
       }
 
       // Always look up the most recent logged sets for each exercise across ALL sessions
@@ -261,7 +254,7 @@ export function useActiveSession() {
       // Start the Android persistent workout notification.
       if (Platform.OS === 'android') {
         void startWorkoutNotificationAsync(
-          session.dayName, 0, 0, session.routineId, session.dayId,
+          session.dayName, 0, 0, session.routineId, session.dayId, session.sessionId,
         );
       }
       return session;
@@ -360,9 +353,17 @@ export function useActiveSession() {
   const restoreSession = useCallback(async () => {
     const existing = await workoutRepo.getActiveSession();
     if (existing) {
-      store.setSession(existing);
+      const nativeElapsed = await getWorkoutElapsedSecondsFromForegroundService();
+      const stoppedElapsed = nativeElapsed === null
+        ? await consumeLastStoppedWorkoutElapsedSeconds(existing.sessionId)
+        : null;
+      const restoredSession: ActiveSessionState = {
+        ...existing,
+        elapsedSeconds: nativeElapsed ?? stoppedElapsed ?? existing.elapsedSeconds,
+      };
+      store.setSession(restoredSession);
       startTimer();
-      return existing;
+      return restoredSession;
     }
     return null;
   }, [store, workoutRepo, startTimer]);

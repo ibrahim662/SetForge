@@ -1,11 +1,13 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { generateId } from '@/shared/utils/generateId';
 import { useBodyRepository } from '@/shared/context/RepositoryContext';
 import { toISODate } from '@/shared/utils/formatDate';
+import { useAppDataEventsStore } from '@/shared/hooks/useAppDataEvents';
 import type { BodyWeightEntry, AsyncState } from '@/shared/types';
 
 export function useBodyWeight() {
   const repo = useBodyRepository();
+  const clearTick = useAppDataEventsStore((s) => s.clearTick);
   const [state, setState] = useState<AsyncState<BodyWeightEntry[]>>({
     status: 'idle',
   });
@@ -22,6 +24,11 @@ export function useBodyWeight() {
       });
     }
   }, [repo]);
+
+  useEffect(() => {
+    if (clearTick === 0) return;
+    setState({ status: 'success', data: [] });
+  }, [clearTick]);
 
   const logWeight = useCallback(
     async (weightKg: number) => {

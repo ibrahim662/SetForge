@@ -16,6 +16,7 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
   claudeApiKey: '',
   language: 'en',
   notificationsPermission: 'undetermined' as const,
+  hasSeenExerciseInfoHint: false,
   isLoaded: false,
   setSettings: (settings) => set({ ...settings, isLoaded: true }),
   updateSetting: (key, value) => set((state) => ({ ...state, [key]: value })),

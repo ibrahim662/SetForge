@@ -174,11 +174,11 @@ function SummaryScreen() {
 
   const handleShare = useCallback(async () => {
     if (!session) return;
+    const setLabel = totalSets === 1 ? '1 set' : `${totalSets} sets`;
     const lines = [
-      `🏋️ ${session.routineName} — ${session.dayName}`,
-      `⏱ ${formatDurationLong(session.durationSeconds)}`,
-      `📊 ${totalSets} sets · ${formatWeight(session.totalVolumeKg, weightUnit)}`,
-      prs.length > 0 ? `🏅 ${prs.length} PR${prs.length > 1 ? 's' : ''}!` : '',
+      `${session.routineName} — ${session.dayName}`,
+      `${formatDurationLong(session.durationSeconds)} · ${setLabel} · ${formatWeight(session.totalVolumeKg, weightUnit)} ${weightUnit}`,
+      prs.length > 0 ? `${prs.length} new PR${prs.length > 1 ? 's' : ''} 🏆` : '',
       '',
       ...session.exercises
         .filter((ex) => !ex.skipped)

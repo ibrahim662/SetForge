@@ -1,5 +1,5 @@
-import React, { useRef, useCallback, useImperativeHandle } from 'react';
-import { View, Text } from 'react-native';
+import React, { useRef, useCallback, useImperativeHandle, useState, useEffect } from 'react';
+import { View, Text, BackHandler, Platform } from 'react-native';
 import { BottomSheetModal, BottomSheetView, type BottomSheetBackdropProps } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/shared/components/ui/Button';
@@ -24,15 +24,33 @@ const ConfirmSheetInner = React.forwardRef<ConfirmSheetHandle, ConfirmSheetProps
   function ConfirmSheet({ title, message, confirmLabel, cancelLabel, onConfirm, onCancel, variant = 'danger' }, ref) {
     const sheetRef = useRef<BottomSheetModal>(null);
     const insets = useSafeAreaInsets();
+    const [isOpen, setIsOpen] = useState(false);
 
     useImperativeHandle(ref, () => ({
-      open: () => sheetRef.current?.present(),
+      open: () => {
+        setIsOpen(true);
+        sheetRef.current?.present();
+      },
     }), []);
 
     const handleDismiss = useCallback(() => {
+      setIsOpen(false);
       sheetRef.current?.dismiss();
       onCancel?.();
     }, [onCancel]);
+
+    useEffect(() => {
+      if (Platform.OS !== 'android' || !isOpen) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        handleDismiss();
+        return true;
+      });
+      return () => sub.remove();
+    }, [isOpen, handleDismiss]);
+
+    const handleSheetChange = useCallback((index: number) => {
+      setIsOpen(index >= 0);
+    }, []);
 
     const renderBackdrop = useCallback(
       (props: BottomSheetBackdropProps) => (
@@ -46,6 +64,7 @@ const ConfirmSheetInner = React.forwardRef<ConfirmSheetHandle, ConfirmSheetProps
         ref={sheetRef}
         enableDynamicSizing
         enablePanDownToClose
+        onChange={handleSheetChange}
         backdropComponent={renderBackdrop}
         backgroundStyle={{ backgroundColor: '#1A1A1A' }}
         handleIndicatorStyle={{ backgroundColor: 'rgba(255,255,255,0.18)' }}

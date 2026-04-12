@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +23,7 @@ export const ExerciseRow = React.memo(function ExerciseRow({
   selectable = false,
 }: ExerciseRowProps) {
   const { t } = useTranslation();
+  const [gifError, setGifError] = useState(false);
 
   const handlePress = useCallback(() => {
     if (onSelect) onSelect(exercise);
@@ -35,13 +36,14 @@ export const ExerciseRow = React.memo(function ExerciseRow({
       className="flex-row items-center px-lg py-md bg-bg-tertiary rounded-xl border border-border-subtle mb-sm mx-lg"
     >
       <View className="w-[48px] h-[48px] rounded-md bg-bg-secondary items-center justify-center mr-md overflow-hidden">
-        {exercise.gifUrl || exercise.customMediaUri ? (
+        {(exercise.gifUrl || exercise.customMediaUri) && !gifError ? (
           <Image
             source={{ uri: exercise.customMediaUri ?? exercise.gifUrl }}
             style={{ width: 48, height: 48 }}
             contentFit="cover"
             autoplay={false}
             cachePolicy="memory-disk"
+            onError={() => setGifError(true)}
           />
         ) : (
           <Text className="text-lg font-sans-bold text-text-tertiary">
@@ -50,9 +52,14 @@ export const ExerciseRow = React.memo(function ExerciseRow({
         )}
       </View>
       <View className="flex-1 min-w-0">
-        <Text className="text-sm font-sans-medium text-text-primary" numberOfLines={1}>
-          {exercise.name}
-        </Text>
+        <View className="flex-row items-center" style={{ gap: 4 }}>
+          <Text className="text-sm font-sans-medium text-text-primary flex-shrink" numberOfLines={1}>
+            {exercise.name}
+          </Text>
+          {!selectable && (
+            <Text className="text-text-secondary text-xs">ⓘ</Text>
+          )}
+        </View>
         <View className="flex-row items-center gap-sm mt-xs flex-wrap">
           {exercise.isCustom && exercise.customMuscles && exercise.customMuscles.length > 0 ? (
             exercise.customMuscles.map((m) => (

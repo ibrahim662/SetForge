@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { NativeBlurView } from '@/shared/components/ui/NativeBlurView';
 import * as Haptics from 'expo-haptics';
 import Animated, {
   useSharedValue,
@@ -124,7 +124,7 @@ export const ToastHost = React.memo(function ToastHost() {
         className="absolute left-lg right-lg"
         pointerEvents="box-none"
       >
-        {/* BlurView (iOS) / dark overlay (Android) */}
+        {/* NativeBlurView: expo-blur on iOS, RenderEffect on Android 12+, dark overlay fallback */}
         <View
           style={{
             borderRadius: 20,
@@ -133,17 +133,12 @@ export const ToastHost = React.memo(function ToastHost() {
             borderColor: 'rgba(255,255,255,0.12)',
           }}
         >
-          {Platform.OS === 'ios' ? (
-            <BlurView
-              intensity={20}
-              tint="dark"
-              style={StyleSheet.absoluteFillObject}
-            />
-          ) : (
-            <View
-              style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(0,0,0,0.6)' }]}
-            />
-          )}
+          <NativeBlurView
+            intensity={20}
+            tint="dark"
+            blurRadius={16}
+            style={StyleSheet.absoluteFillObject}
+          />
           <View style={{ backgroundColor: 'rgba(26, 26, 26, 0.88)', padding: 16 }}>
             <Text className="text-sm font-sans-medium mb-sm" style={{ color: '#F5F5F0' }} numberOfLines={2}>
               {toast.message}

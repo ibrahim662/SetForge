@@ -25,10 +25,14 @@
         "foregroundImage": "./assets/images/setForge-icon.png",
         "backgroundColor": "#09090F"
       },
+      "versionCode": 101,
       "package": "com.setforge.app",
       "permissions": [
         "android.permission.RECORD_AUDIO"
       ]
+    },
+    "updates": {
+      "checkAutomatically": "ON_LOAD"
     },
     "web": {
       "bundler": "metro",
@@ -52,14 +56,15 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow SetForge to access your photos for custom exercise media.",
-          "cameraPermission": "Allow SetForge to use the camera for custom exercise media."
+          "photosPermission": "Allow SetForge to access your photos for custom exercise media."
         }
       ],
       "expo-image",
       "expo-sharing",
       "expo-live-activity",
-      "expo-audio"
+      "expo-audio",
+      "./plugins/withWorkoutForegroundService",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true

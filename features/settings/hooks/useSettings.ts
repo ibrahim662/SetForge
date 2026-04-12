@@ -1,6 +1,11 @@
 import { useCallback } from 'react';
 import { useSettingsRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { useRoutineStore } from '@/features/routine/store/routineStore';
+import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
+import { useRestTimerStore } from '@/features/workout/store/restTimerStore';
+import { useExerciseCacheStore } from '@/features/library/store/exerciseCacheStore';
+import { notifyAllDataCleared } from '@/shared/hooks/useAppDataEvents';
 import type { AppSettings } from '@/shared/types';
 
 export function useSettings() {
@@ -32,7 +37,19 @@ export function useSettings() {
 
   const clearAllData = useCallback(async () => {
     await repo.clearAllData();
-  }, [repo]);
+
+    // Immediately reflect the wipe in all global stores.
+    useRoutineStore.getState().setRoutines([]);
+    useActiveSessionStore.getState().setSession(null);
+    useRestTimerStore.getState().reset();
+    useExerciseCacheStore.getState().setExercises([]);
+
+    // Settings are recreated from repository defaults after wipe.
+    await load();
+
+    // Notify feature hooks with local async state to clear in real time.
+    notifyAllDataCleared();
+  }, [repo, load]);
 
   const exportData = useCallback(async () => {
     return repo.exportAllData();

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { View, Text, Pressable, TextInput, ScrollView } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { BottomSheetModal, BottomSheetView, BottomSheetBackdrop, BottomSheetModalProvider, type BottomSheetBackdropProps } from '@gorhom/bottom-sheet';
@@ -23,8 +23,7 @@ import { Input } from '@/shared/components/ui/Input';
 import { MuscleChip } from '@/shared/components/ui/Badge';
 import { LoadingScreen } from '@/shared/components/ui/LoadingScreen';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
-import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
-import type { RoutineTemplate, WorkoutDay, ExerciseTemplate, Exercise } from '@/shared/types';
+import type { RoutineTemplate, WorkoutDay, ExerciseTemplate, Exercise, MuscleGroup } from '@/shared/types';
 
 // ─── Parse target reps string ───────────────────────────────────────
 function parseTargetReps(value: string): { min: number; max: number } {
@@ -54,28 +53,43 @@ function ExerciseTemplateRow({
   onRemove: (dayId: string, exerciseId: string) => void;
   onUpdate: (dayId: string, exerciseId: string, updates: Partial<ExerciseTemplate>) => void;
 }) {
+  const router = useRouter();
   const [repsText, setRepsText] = useState(formatReps(exercise.repsMin, exercise.repsMax));
   const [setsText, setSetsText] = useState(String(exercise.sets));
   const [restText, setRestText] = useState(exercise.restSeconds != null ? String(exercise.restSeconds) : '');
+  const [gifError, setGifError] = useState(false);
 
   return (
     <View className="bg-bg-tertiary rounded-xl p-md mb-sm">
       <View className="flex-row items-center justify-between mb-sm">
         <View className="flex-row items-center gap-sm flex-1">
-          {exercise.gifUrl ? (
+          {exercise.gifUrl && !gifError ? (
             <Image
               source={{ uri: exercise.gifUrl }}
               style={{ width: 36, height: 36, borderRadius: 6 }}
               contentFit="cover"
+              cachePolicy="memory-disk"
+              onError={() => setGifError(true)}
             />
-          ) : null}
+          ) : (
+            <View className="w-9 h-9 rounded-md bg-bg-secondary items-center justify-center">
+              <Text className="text-xs font-sans-bold text-text-tertiary">
+                {exercise.exerciseName.charAt(0)}
+              </Text>
+            </View>
+          )}
           <Pressable
-            onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}
-            className="flex-1"
+            onPress={() => {
+              if (!exercise.exerciseId) return;
+              router.push({ pathname: '/exercise/[id]', params: { id: exercise.exerciseId } });
+            }}
+            className="flex-1 flex-row items-center"
+            style={{ gap: 4 }}
           >
-            <Text className="text-sm font-sans-medium text-text-primary" numberOfLines={1}>
+            <Text className="text-sm font-sans-medium text-text-primary flex-shrink" numberOfLines={1}>
               {exercise.exerciseName}
             </Text>
+            <Text className="text-text-secondary text-xs">ⓘ</Text>
           </Pressable>
           <MuscleChip muscleGroup={exercise.muscleGroup} />
         </View>
@@ -297,14 +311,39 @@ function ExercisePicker({
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 300);
+  const [muscleFilters, setMuscleFilters] = useState<MuscleGroup[]>([]);
   const insets = useSafeAreaInsets();
 
-  const filtered = exercises.filter((ex) => {
-    if (!debouncedSearch.trim()) return true;
-    const words = debouncedSearch.toLowerCase().split(/\s+/).filter(Boolean);
-    const name = ex.name.toLowerCase();
-    return words.every((w) => name.includes(w));
-  });
+  const PICKER_MUSCLES: MuscleGroup[] = [
+    'Chest', 'Back', 'Shoulders', 'Triceps', 'Biceps',
+    'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Abs',
+  ];
+
+  const toggleMuscle = useCallback((mg: MuscleGroup) => {
+    setMuscleFilters((prev) =>
+      prev.includes(mg) ? prev.filter((m) => m !== mg) : [...prev, mg],
+    );
+  }, []);
+
+  const filtered = useMemo(() => {
+    let result = exercises;
+    if (muscleFilters.length > 0) {
+      result = result.filter((ex) => {
+        if (ex.isCustom && ex.customMuscles && ex.customMuscles.length > 0) {
+          return ex.customMuscles.some((m) => muscleFilters.includes(m));
+        }
+        return muscleFilters.includes(ex.muscleGroup);
+      });
+    }
+    if (debouncedSearch.trim()) {
+      const words = debouncedSearch.toLowerCase().split(/\s+/).filter(Boolean);
+      result = result.filter((ex) => {
+        const name = ex.name.toLowerCase();
+        return words.every((w) => name.includes(w));
+      });
+    }
+    return result;
+  }, [exercises, debouncedSearch, muscleFilters]);
 
   return (
     <View className="flex-1 bg-bg-primary" style={{ paddingTop: insets.top }}>
@@ -324,6 +363,40 @@ function ExercisePicker({
           placeholder={t('library.searchPlaceholder')}
         />
       </View>
+
+      {/* Muscle filter chips — multi-select */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, flexShrink: 0 }}
+        className="mb-xs"
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}
+      >
+        <Pressable
+          onPress={() => setMuscleFilters([])}
+          className={`h-[28px] px-[12px] rounded-full items-center justify-center ${
+            muscleFilters.length === 0 ? 'bg-accent' : 'bg-bg-tertiary'
+          }`}
+        >
+          <Text className={`text-[12px] font-sans-medium ${muscleFilters.length === 0 ? 'text-text-inverse' : 'text-text-secondary'}`}>
+            All
+          </Text>
+        </Pressable>
+        {PICKER_MUSCLES.map((mg) => {
+          const active = muscleFilters.includes(mg);
+          return (
+            <Pressable
+              key={mg}
+              onPress={() => toggleMuscle(mg)}
+              className={`h-[28px] px-[12px] rounded-full items-center justify-center ${active ? 'bg-accent' : 'bg-bg-tertiary'}`}
+            >
+              <Text className={`text-[12px] font-sans-medium ${active ? 'text-text-inverse' : 'text-text-secondary'}`}>
+                {t(`muscle.${mg}`)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       <FlashList
         data={filtered}

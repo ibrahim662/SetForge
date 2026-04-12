@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useImperativeHandle, useRef } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { View, Text, Pressable, BackHandler, Platform } from 'react-native';
 import { BottomSheetModal, BottomSheetView, type BottomSheetBackdropProps } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -40,10 +40,14 @@ const RestTimerSheetInner = React.forwardRef<RestTimerSheetHandle, {}>(function 
   const timer = useRestTimer();
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
   const progressSV = useSharedValue(timer.progress);
+  const [isOpen, setIsOpen] = useState(false);
   const isComplete = !timer.isActive && timer.totalSeconds > 0;
 
   useImperativeHandle(ref, () => ({
-    open: () => sheetRef.current?.present(),
+    open: () => {
+      setIsOpen(true);
+      sheetRef.current?.present();
+    },
   }), []);
 
   useEffect(() => {
@@ -52,12 +56,23 @@ const RestTimerSheetInner = React.forwardRef<RestTimerSheetHandle, {}>(function 
 
   const handleSkip = useCallback(() => {
     timer.skip();
+    setIsOpen(false);
     sheetRef.current?.dismiss();
   }, [timer]);
 
   const handleCollapse = useCallback(() => {
+    setIsOpen(false);
     sheetRef.current?.dismiss();
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleCollapse();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isOpen, handleCollapse]);
 
   const handlePreset = useCallback(
     (seconds: number) => { void timer.start(seconds, timer.triggerExerciseName || 'Rest'); },
@@ -66,6 +81,7 @@ const RestTimerSheetInner = React.forwardRef<RestTimerSheetHandle, {}>(function 
 
   const handleSheetChange = useCallback(
     (index: number) => {
+      setIsOpen(index >= 0);
       if (index >= 0 && hapticEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     },
     [hapticEnabled],

@@ -39,6 +39,7 @@ export interface SetRowProps {
 export const SetRow = React.memo(function SetRow({
   set,
   setIndex,
+  exerciseIndex,
   weightUnit,
   isPrefill,
   canDelete,
@@ -77,6 +78,7 @@ export const SetRow = React.memo(function SetRow({
   // Reset focus state and sync text when FlashList recycles this row for a
   // different set (same pattern as ExerciseCard's note sync on exerciseId change).
   useEffect(() => {
+    // if (__DEV__) console.log('[SetRow] useEffect(set.id) — set.id=%s ex=%d set=%d completedAt=%d — resetting local text state', set.id, exerciseIndex, setIndex, set.completedAt);
     setIsWeightFocused(false);
     setIsRepsFocused(false);
     weightChangedRef.current = false;
@@ -89,14 +91,6 @@ export const SetRow = React.memo(function SetRow({
   const bgClass = isCompleted ? 'bg-success-muted' : isPrefill ? 'bg-info-muted' : 'bg-bg-secondary';
 
   const completeAnimStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-
-  const handleComplete = useCallback(() => {
-    if (!isCompleted) {
-      scale.value = 1.3;
-      scale.value = withSpring(1, { damping: 8, stiffness: 400 });
-    }
-    onToggleComplete();
-  }, [isCompleted, onToggleComplete, scale]);
 
   const handleBadgePress = useCallback(() => {
     badgeRef.current?.measureInWindow((x, y, _w, h) => {
@@ -116,8 +110,10 @@ export const SetRow = React.memo(function SetRow({
 
   const handleWeightSubmit = useCallback((text: string) => {
     const num = parseFloat(text);
-    onUpdateWeight(!isNaN(num) && num >= 0 ? kgFromInput(num, weightUnit) : 0);
-  }, [onUpdateWeight, weightUnit]);
+    const value = !isNaN(num) && num >= 0 ? kgFromInput(num, weightUnit) : 0;
+    if (__DEV__) console.log('[SetRow] handleWeightSubmit — ex=%d set=%d completedAt=%d text="%s" → value=%d', exerciseIndex, setIndex, set.completedAt, text, value);
+    onUpdateWeight(value);
+  }, [onUpdateWeight, weightUnit, exerciseIndex, setIndex, set.completedAt]);
 
   const handleOpenRepsNumpad = useCallback(() => {
     repsInputRef.current?.focus();
@@ -125,8 +121,32 @@ export const SetRow = React.memo(function SetRow({
 
   const handleRepsSubmit = useCallback((text: string) => {
     const num = parseInt(text, 10);
-    onUpdateReps(!isNaN(num) && num >= 0 ? num : 0);
-  }, [onUpdateReps]);
+    const value = !isNaN(num) && num >= 0 ? num : 0;
+    if (__DEV__) console.log('[SetRow] handleRepsSubmit — ex=%d set=%d completedAt=%d text="%s" → value=%d', exerciseIndex, setIndex, set.completedAt, text, value);
+    onUpdateReps(value);
+  }, [onUpdateReps, exerciseIndex, setIndex, set.completedAt]);
+
+  const handleComplete = useCallback(() => {
+    // Flush any unsaved input changes to the store BEFORE completing.
+    // Without this, the complete button fires first, then onEndEditing fires
+    // after (Android: keyboard dismisses after onPress) and calls updateSetWeight/
+    // updateSetReps which unconditionally reset completedAt → 0, unchecking the set.
+    // Flushing here also resets the changedRefs so onEndEditing becomes a no-op.
+    if (weightChangedRef.current) {
+      handleWeightSubmit(weightText);
+      weightChangedRef.current = false;
+    }
+    if (repsChangedRef.current) {
+      handleRepsSubmit(repsText);
+      repsChangedRef.current = false;
+    }
+    if (__DEV__) console.log('[SetRow] handleComplete pressed — ex=%d set=%d currentCompletedAt=%d (toggling)', exerciseIndex, setIndex, set.completedAt);
+    if (!isCompleted) {
+      scale.value = 1.3;
+      scale.value = withSpring(1, { damping: 8, stiffness: 400 });
+    }
+    onToggleComplete();
+  }, [isCompleted, onToggleComplete, scale, exerciseIndex, setIndex, set.completedAt, handleWeightSubmit, handleRepsSubmit, weightText, repsText]);
 
   const renderRightActions = useCallback(() => {
     if (!canDelete) return null;
@@ -192,10 +212,14 @@ export const SetRow = React.memo(function SetRow({
               onChangeText={(text) => {
                 setWeightText(text);
                 weightChangedRef.current = true;
+                if (__DEV__) console.log('[SetRow] weight onChangeText ex=%d set=%d completedAt=%d text="%s"', exerciseIndex, setIndex, set.completedAt, text);
               }}
               onEndEditing={(e) => {
                 if (weightChangedRef.current) {
+                  if (__DEV__) console.log('[SetRow] weight onEndEditing — WILL SUBMIT ex=%d set=%d completedAt=%d text="%s"', exerciseIndex, setIndex, set.completedAt, e.nativeEvent.text);
                   handleWeightSubmit(e.nativeEvent.text);
+                } else {
+                  if (__DEV__) console.log('[SetRow] weight onEndEditing — SKIPPED (unchanged) ex=%d set=%d completedAt=%d', exerciseIndex, setIndex, set.completedAt);
                 }
                 setIsWeightFocused(false);
               }}
@@ -224,10 +248,14 @@ export const SetRow = React.memo(function SetRow({
               onChangeText={(text) => {
                 setRepsText(text);
                 repsChangedRef.current = true;
+                if (__DEV__) console.log('[SetRow] reps onChangeText ex=%d set=%d completedAt=%d text="%s"', exerciseIndex, setIndex, set.completedAt, text);
               }}
               onEndEditing={(e) => {
                 if (repsChangedRef.current) {
+                  if (__DEV__) console.log('[SetRow] reps onEndEditing — WILL SUBMIT ex=%d set=%d completedAt=%d text="%s"', exerciseIndex, setIndex, set.completedAt, e.nativeEvent.text);
                   handleRepsSubmit(e.nativeEvent.text);
+                } else {
+                  if (__DEV__) console.log('[SetRow] reps onEndEditing — SKIPPED (unchanged) ex=%d set=%d completedAt=%d', exerciseIndex, setIndex, set.completedAt);
                 }
                 setIsRepsFocused(false);
               }}

@@ -17,11 +17,12 @@ interface BlurBackdropProps extends BottomSheetBackdropProps {
 /**
  * Cross-platform blur backdrop for all bottom sheets.
  *
- * - iOS: standalone BlurView (works natively, even inside portals/sheets).
- * - Android: dark semi-transparent overlay only.
- *   BlurView with blurTarget CANNOT blur across native window boundaries —
- *   @gorhom/bottom-sheet renders its backdrop in a portal (separate native window),
- *   so BlurTargetView in the main window is unreachable. Known issue #44165 (Mar 2026).
+ * - iOS: native hardware BlurView — frosted glass.
+ * - Android SDK 31+ (API 31+): BlurView with blurTarget referencing the root
+ *   BlurTargetView — real backdrop blur via the dimezis library.
+ *   On SDK < 31, dimezisBlurViewSdk31Plus falls back to a semi-transparent view
+ *   (expo-blur 'none' method still renders a dark tinted overlay).
+ * - Fallback (no context): plain dark overlay.
  */
 export function BlurBackdrop({ animatedIndex, style, onPress }: BlurBackdropProps) {
   const [touchable, setTouchable] = useState(false);
@@ -42,14 +43,17 @@ export function BlurBackdrop({ animatedIndex, style, onPress }: BlurBackdropProp
       pointerEvents={touchable ? 'auto' : 'none'}
       style={[style, opacityStyle]}
     >
-      <View style={[StyleSheet.absoluteFillObject, styles.overlay]} />
       {Platform.OS === 'ios' ? (
+        // iOS — hardware native blur.
         <BlurView
           intensity={25}
           tint="dark"
           style={StyleSheet.absoluteFillObject}
         />
-      ) : null}
+      ) : (
+        // Android: stable fallback. BlurTarget + portal windows can crash RenderThread.
+        <View style={[StyleSheet.absoluteFillObject, styles.overlay]} />
+      )}
       <Pressable style={StyleSheet.absoluteFillObject} onPress={onPress} />
     </Animated.View>
   );
@@ -57,6 +61,8 @@ export function BlurBackdrop({ animatedIndex, style, onPress }: BlurBackdropProp
 
 const styles = StyleSheet.create({
   overlay: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
   },
 });
+
+

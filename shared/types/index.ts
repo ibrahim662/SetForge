@@ -143,6 +143,7 @@ export interface ActiveExercise {
   id: string;
   exerciseId: string;
   exerciseName: string;
+  swappedFromExerciseName?: string;
   muscleGroup: MuscleGroup;
   gifUrl?: string;
   notes: string;
@@ -188,6 +189,8 @@ export interface AppSettings {
   claudeApiKey: string;
   language: 'en' | 'fr' | 'ar';
   notificationsPermission?: 'granted' | 'denied' | 'undetermined';
+  /** Set to true after the user has seen the info-icon hint pulse (first workout). */
+  hasSeenExerciseInfoHint?: boolean;
 }
 
 // ─── Utility / Shared ─────────────────────────────────────────────────────────

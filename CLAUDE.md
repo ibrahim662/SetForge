@@ -366,6 +366,15 @@ If a component file exceeds 300 lines, split it. One responsibility per file. Co
 - Hardcoded from the CSV script output (phase 1)
 - Stored in Supabase Storage (phase 2)
 
+### 16. Bottom Sheet Backdrop Policy — iOS Blur, Android Overlay
+
+Backdrop visuals are intentionally platform-specific:
+
+- **iOS:** Use `expo-blur` for real frosted blur.
+- **Android:** Use a dark semi-transparent overlay (`rgba(0,0,0,0.6)`) instead of blur.
+
+Rationale: Android blur behind portal-based bottom sheets is not reliable and may cause render-thread instability on some devices/GPUs. The dark overlay is the stable, product-approved behavior for Android.
+
 ---
 
 ## Lessons Learned from the PWA Version

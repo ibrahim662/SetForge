@@ -1,19 +1,23 @@
 import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
-import { View, Alert, Pressable, Text, BackHandler, Keyboard } from 'react-native';
+import { View, Alert, Pressable, Text, BackHandler, Keyboard, Platform } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { BlurTargetContext } from '@/shared/context/BlurTargetContext';
 import { FlashList } from '@shopify/flash-list';
 import DraggableFlatList, { ScaleDecorator, type RenderItemParams } from 'react-native-draggable-flatlist';
 import { ReorderRow } from '@/features/workout/components/ReorderRow';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { usePreventRemove, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, usePreventRemove, useNavigation } from '@react-navigation/native';
 import { useKeyboardAvoidance } from '@/shared/hooks/useKeyboardAvoidance';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { useActiveSession } from '@/features/workout/hooks/useActiveSession';
-import { useRestTimer } from '@/features/workout/hooks/useRestTimer';
+import {
+  dismissRestCompletionNotificationAsync,
+  useRestTimer,
+} from '@/features/workout/hooks/useRestTimer';
 import { useRestTimerStore } from '@/features/workout/store/restTimerStore';
+import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
 import { useRoutineRepository, useWorkoutRepository } from '@/shared/context/RepositoryContext';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
 import { generateId } from '@/shared/utils/generateId';
@@ -28,7 +32,9 @@ import { FloatingRestPill } from '@/features/workout/components/FloatingRestPill
 import { CurrentSetIndicator } from '@/features/workout/components/CurrentSetIndicator';
 import { RestTimerSheet, type RestTimerSheetHandle } from '@/features/workout/components/RestTimerSheet';
 import { AddExerciseSheet, type AddExerciseSheetHandle } from '@/features/workout/components/AddExerciseSheet';
+import { BatteryOptimizationSheet, type BatteryOptimizationSheetHandle } from '@/features/workout/components/BatteryOptimizationSheet';
 import { PRBanner } from '@/shared/components/ui/PRBanner';
+import { shouldShowBatteryOptimizationPrompt } from '@/features/workout/services/workoutForegroundService';
 import type { ActiveExercise, Exercise, ExerciseTemplate, LoggedSet } from '@/shared/types';
 
 // ─── Active Workout Screen ──────────────────────────────────────────
@@ -45,6 +51,14 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const defaultRestSeconds = useSettingsStore((s) => s.defaultRestSeconds);
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
+
+  // Safe back: falls back to home tab when there is no back history.
+  // This prevents the "GO_BACK action was not handled" error when the workout
+  // screen is opened via session recovery (no stack entry underneath it).
+  const safeBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.navigate('/(tabs)');
+  }, [router]);
 
   const {
     session, startSession, finishSession, abandonSession,
@@ -63,9 +77,13 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   const [reorderData, setReorderData] = useState<ActiveExercise[]>([]);
   const blurTargetRef = useRef<View | null>(null);
   const restTimerSheetRef = useRef<RestTimerSheetHandle>(null);
+  const batterySheetRef = useRef<BatteryOptimizationSheetHandle>(null);
   const abandonSheetRef = useRef<ConfirmSheetHandle>(null);
   const finishSheetRef = useRef<ConfirmSheetHandle>(null);
   const addExerciseSheetRef = useRef<AddExerciseSheetHandle>(null);
+  const swapExerciseSheetRef = useRef<AddExerciseSheetHandle>(null);
+  const [swapTargetExerciseIndex, setSwapTargetExerciseIndex] = useState<number | null>(null);
+  const batteryPromptScheduledRef = useRef(false);
   const wasTimerActive = useRef(false);
   // Guards sheet-open + haptics per timer session. Reset only when a new rest
   // timer is explicitly started (handleStartRest). Any re-render, remount, or
@@ -75,6 +93,12 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   const [prExerciseName, setPrExerciseName] = useState('');
   const [indicatorVisible, setIndicatorVisible] = useState(false);
   const indicatorTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      void dismissRestCompletionNotificationAsync();
+    }, []),
+  );
 
   const handleStartReorder = useCallback(() => {
     if (session) setReorderData(session.exercises);
@@ -113,14 +137,14 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   // Session init
   useEffect(() => {
     const init = async () => {
-      if (!params.routineId || !params.dayId) { router.back(); return; }
+      if (!params.routineId || !params.dayId) { safeBack(); return; }
       restTimer.clear();
       const routine = await routineRepo.getRoutineById(params.routineId);
-      if (!routine) { router.back(); return; }
+      if (!routine) { safeBack(); return; }
       const day = routine.days.find((d) => d.id === params.dayId);
       if (!day || day.exercises.length === 0) {
         Alert.alert(t('activeWorkout.noExercises'));
-        router.back();
+        safeBack();
         return;
       }
       await startSession(routine.id, routine.name, day);
@@ -139,6 +163,24 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
   }, [session]);
 
   const completedSetCount = getCompletedSetCount();
+
+  // Show one-time battery optimization guidance only after the user has
+  // clearly started training (first completed set), with a short delay.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (completedSetCount <= 0) return;
+    if (batteryPromptScheduledRef.current) return;
+    if (!shouldShowBatteryOptimizationPrompt()) return;
+
+    batteryPromptScheduledRef.current = true;
+    const timer = setTimeout(() => {
+      if (shouldShowBatteryOptimizationPrompt()) {
+        batterySheetRef.current?.open();
+      }
+    }, 3_000);
+
+    return () => clearTimeout(timer);
+  }, [completedSetCount]);
 
   const hasAnyChange = useMemo(() => {
     if (!session) return false;
@@ -267,6 +309,33 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
     [session, addExercise, defaultRestSeconds, params.routineId, params.dayId, routineRepo, workoutRepo],
   );
 
+  const handleOpenSwapExercise = useCallback((exerciseIndex: number) => {
+    setSwapTargetExerciseIndex(exerciseIndex);
+    swapExerciseSheetRef.current?.open();
+  }, []);
+
+  const handleSelectSwapExercise = useCallback(
+    (exercise: Exercise) => {
+      if (!session) return;
+      if (swapTargetExerciseIndex === null) return;
+      const current = session.exercises[swapTargetExerciseIndex];
+      if (!current) return;
+
+      const swapped: ActiveExercise = {
+        ...current,
+        exerciseId: exercise.id,
+        exerciseName: exercise.name,
+        muscleGroup: exercise.muscleGroup,
+        gifUrl: exercise.gifUrl,
+        swappedFromExerciseName: current.exerciseName,
+      };
+
+      useActiveSessionStore.getState().swapExercise(swapTargetExerciseIndex, swapped);
+      setSwapTargetExerciseIndex(null);
+    },
+    [session, swapTargetExerciseIndex],
+  );
+
   const handleFinish = useCallback(async () => {    const uncompleted = totalSets - completedSetCount;
     if (uncompleted > 0) {
       Keyboard.dismiss();
@@ -296,14 +365,14 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
     if (!hasAnyChange) {
       isFinishing.current = true;
       void abandonSession();
-      router.back();
+      safeBack();
       return;
     }
     // With usePreventRemove, simply navigating back will trigger the prompt
     // if there are changes. That removes the double-call error because
     // the interceptor manages the bottom sheet.
-    router.back();
-  }, [hasAnyChange, abandonSession, router]);
+    safeBack();
+  }, [hasAnyChange, abandonSession, safeBack]);
 
   const confirmAbandon = useCallback(async () => {
     Keyboard.dismiss();
@@ -313,9 +382,9 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
       navigation.dispatch(backAction);
       setBackAction(null);
     } else {
-      router.back();
+      safeBack();
     }
-  }, [abandonSession, backAction, navigation, router]);
+  }, [abandonSession, backAction, navigation, safeBack]);
 
   const cancelAbandon = useCallback(() => {
     setBackAction(null);
@@ -448,6 +517,7 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
                 onSkipExercise={skipExercise}
                 onUnskipExercise={unskipExercise}
                 onRemoveExercise={handleRemoveExercise}
+                onSwapExercise={handleOpenSwapExercise}
                 onStartRest={handleStartRest}
                 onUpdateNotes={updateNotes}
                 onUpdateExerciseRest={updateExerciseRest}
@@ -498,6 +568,17 @@ const ActiveWorkoutScreen = React.memo(function ActiveWorkoutScreen() {
 
         {/* Add Exercise Sheet */}
         <AddExerciseSheet ref={addExerciseSheetRef} onSelectExercise={handleSelectExercise} />
+
+        {/* Swap Exercise Sheet (session-only) */}
+        <AddExerciseSheet
+          ref={swapExerciseSheetRef}
+          title="Swap Exercise"
+          showCreateTab={false}
+          onSelectExercise={handleSelectSwapExercise}
+        />
+
+        {/* One-time Battery Optimization Sheet */}
+        <BatteryOptimizationSheet ref={batterySheetRef} />
       </Animated.View>
     </ErrorBoundary>
     </BlurTargetContext.Provider>

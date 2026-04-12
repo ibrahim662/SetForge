@@ -1,10 +1,12 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useWorkoutRepository } from '@/shared/context/RepositoryContext';
 import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
+import { useAppDataEventsStore } from '@/shared/hooks/useAppDataEvents';
 import type { WorkoutSession, AsyncState, ActiveSessionState } from '@/shared/types';
 
 export function useWorkoutSessions() {
   const repo = useWorkoutRepository();
+  const clearTick = useAppDataEventsStore((s) => s.clearTick);
   const [state, setState] = useState<AsyncState<WorkoutSession[]>>({
     status: 'idle',
   });
@@ -22,6 +24,11 @@ export function useWorkoutSessions() {
       });
     }
   }, [repo]);
+
+  useEffect(() => {
+    if (clearTick === 0) return;
+    setState({ status: 'success', data: [] });
+  }, [clearTick]);
 
   return { state, load };
 }

@@ -1,5 +1,6 @@
 import React, { useCallback, useState, useRef } from 'react';
 import { View, Text, Pressable, TextInput, Modal, StyleSheet } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { generateId } from '@/shared/utils/generateId';
@@ -13,7 +14,6 @@ import { showToast } from '@/shared/components/ui/Toast';
 import { formatRepRange } from '@/shared/utils/repZone';
 import { formatDate } from '@/shared/utils/formatDate';
 import { useActiveSessionStore } from '@/features/workout/store/activeSessionStore';
-import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
 import { displayWeight, formatWeight } from '@/shared/utils/formatWeight';
 import { SetRow } from '@/features/workout/components/SetRow';
 import type { ActiveExercise, LoggedSet, SetType } from '@/shared/types';
@@ -39,6 +39,7 @@ export interface ExerciseCardProps {
   onSkipExercise: (ei: number) => void;
   onUnskipExercise: (ei: number) => void;
   onRemoveExercise: (ei: number) => void;
+  onSwapExercise: (ei: number) => void;
   onStartRest: (seconds: number, name: string, setLabel?: string) => void;
   onUpdateSetType: (ei: number, si: number, setType: SetType) => void;
   onUpdateNotes: (ei: number, notes: string, pinned: boolean) => void;
@@ -49,9 +50,10 @@ export const ExerciseCard = React.memo(function ExerciseCard({
   exercise, exerciseIndex, weightUnit, defaultRestSeconds,
   onCompleteSet, onUncompleteSet, onAddSet, onInsertSetAfter,
   onRemoveSet, onUpdateWeight, onUpdateReps,
-  onSkipExercise, onUnskipExercise, onRemoveExercise, onStartRest, onUpdateSetType, onUpdateNotes,
+  onSkipExercise, onUnskipExercise, onRemoveExercise, onSwapExercise, onStartRest, onUpdateSetType, onUpdateNotes,
   onUpdateExerciseRest,
 }: ExerciseCardProps) {
+  const router = useRouter();
   const { t } = useTranslation();
   const { tokens } = useTheme();
   const hapticEnabled = useSettingsStore((s) => s.hapticEnabled);
@@ -84,6 +86,11 @@ export const ExerciseCard = React.memo(function ExerciseCard({
     });
   }, []);
 
+  const handleOpenExerciseDetail = useCallback(() => {
+    if (!exercise.exerciseId) return;
+    router.push({ pathname: '/exercise/[id]', params: { id: exercise.exerciseId } });
+  }, [exercise.exerciseId, router]);
+
   // Sync local note state and reset the PR ceiling when this cell is recycled
   // by FlashList for a different exercise. Never use exerciseIndex — always key on exerciseId.
   React.useEffect(() => {
@@ -105,22 +112,28 @@ export const ExerciseCard = React.memo(function ExerciseCard({
       const set = liveExercise?.completedSets[setIndex];
       if (!set) return;
 
-      // Historical max from saved sessions + session ceiling (never decreases on uncomplete).
+      // Historical max from storage. Session ceiling is updated as a high-water mark
+      // for this exercise but is not used to gate isNewPR (see comment on isNewPR below).
       const historicalMax = await workoutRepo.getMaxWeightForExercise(exercise.exerciseId);
-      const currentMax = Math.max(historicalMax, sessionWeightCeiling);
-      const isNewPR = set.weightKg > 0 && set.weightKg > currentMax;
+      // Compare against the historical max from storage only.
+      // The session ceiling intentionally does NOT gate isNewPR here — if it did,
+      // uncompleting then re-completing a PR set would fail the check because the
+      // ceiling was already raised to that weight on the first completion.
+      // The ceiling is updated on each completion as a high-water mark but is not
+      // used in the PR determination itself.
+      const isNewPR = set.weightKg > 0 && set.weightKg > historicalMax;
 
       if (__DEV__) {
         console.log(
           `[PR] ${exercise.exerciseName} set #${setIndex + 1}: ` +
           `weight=${set.weightKg}kg reps=${set.reps} | ` +
           `historicalMax=${historicalMax} sessionCeiling=${sessionWeightCeiling} ` +
-          `currentMax=${currentMax} → isNewPR=${isNewPR}`
+          `→ isNewPR=${isNewPR}`
         );
       }
 
-      // Raise the ceiling immediately so subsequent sets in this session compare correctly.
-      if (isNewPR) {
+      // Raise the ceiling immediately so the high-water mark stays accurate.
+      if (set.weightKg > sessionWeightCeiling) {
         setSessionWeightCeiling(set.weightKg);
       }
 
@@ -186,6 +199,10 @@ export const ExerciseCard = React.memo(function ExerciseCard({
     [exerciseIndex, onInsertSetAfter],
   );
 
+  const handleAddSetPress = useCallback(() => {
+    onAddSet(exerciseIndex);
+  }, [exerciseIndex, onAddSet]);
+
   const getPrevLabel = useCallback(
     (idx: number) => {
       if (exercise.prefillSets && exercise.prefillSets[idx]) {
@@ -211,7 +228,7 @@ export const ExerciseCard = React.memo(function ExerciseCard({
         >
           <View className="flex-row items-center justify-between">
             <View>
-              <Pressable onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}>
+              <Pressable onPress={handleOpenExerciseDetail}>
                 <Text className="text-base font-sans-bold text-text-secondary" style={{ textDecorationLine: 'line-through' }}>
                   {exercise.exerciseName}
                 </Text>
@@ -239,19 +256,26 @@ export const ExerciseCard = React.memo(function ExerciseCard({
         {/* 56pt header */}
         <View className="flex-row items-center px-md gap-sm" style={{ height: 56 }}>
           <Pressable
-            onPress={() => exercise.exerciseId ? useExerciseDetailStore.getState().open(exercise.exerciseId) : undefined}
-            className="flex-1"
+            onPress={handleOpenExerciseDetail}
+            className="flex-1 flex-row items-center"
+            style={{ gap: 6 }}
             hitSlop={{ top: 4, bottom: 4 }}
           >
-            <Text className="text-lg font-sans-bold text-text-primary" numberOfLines={1}>
+            <Text className="text-lg font-sans-bold text-text-primary flex-shrink" numberOfLines={1}>
               {exercise.exerciseName}
             </Text>
+            <Text className="text-text-secondary text-sm">ⓘ</Text>
           </Pressable>
           {exercise.completedSets.some(s => s.isPR) && (
             <Pressable onPress={() => setPrModalVisible(true)} className="bg-accent px-[6px] py-[2px] rounded mr-xs flex-row justify-center items-center">
               <Text className="text-[10px] text-bg-primary font-sans-bold pt-[1px]">🏆 PR</Text>
             </Pressable>
           )}
+          {exercise.swappedFromExerciseName ? (
+            <View className="bg-bg-tertiary px-[6px] py-[2px] rounded mr-xs flex-row justify-center items-center border border-border-default">
+              <Text className="text-[10px] text-text-secondary font-sans-medium">Swapped</Text>
+            </View>
+          ) : null}
           <MuscleChip muscleGroup={exercise.muscleGroup} />
           <Pressable
             onPress={handleOpenMenu}
@@ -287,6 +311,16 @@ export const ExerciseCard = React.memo(function ExerciseCard({
                   style={{ gap: 10 }}
                 >
                   <Text className="text-sm font-sans text-text-secondary flex-1">🕐 Set rest timer</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setMenuVisible(false);
+                    onSwapExercise(exerciseIndex);
+                  }}
+                  className="flex-row items-center px-sm py-xs"
+                  style={{ gap: 10 }}
+                >
+                  <Text className="text-sm font-sans text-text-secondary flex-1">Swap exercise</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => {
@@ -362,7 +396,7 @@ export const ExerciseCard = React.memo(function ExerciseCard({
 
         {/* Action buttons */}
         <View className="flex-row gap-sm px-md py-sm">
-          <AnimatedPressable scaleValue={0.95} onPress={() => onAddSet(exerciseIndex)} className="px-md py-xs bg-bg-tertiary rounded-lg">
+          <AnimatedPressable scaleValue={0.95} onPress={handleAddSetPress} className="px-md py-xs bg-bg-tertiary rounded-lg">
             <Text className="text-xs font-sans-medium text-accent">+ Add Set</Text>
           </AnimatedPressable>
           <AnimatedPressable scaleValue={0.95} onPress={() => setShowNotes(!showNotes)} className="px-md py-xs bg-bg-tertiary rounded-lg">

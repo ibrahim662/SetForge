@@ -9,8 +9,10 @@ import { useRoutines } from '@/features/routine/hooks/useRoutines';
 import { useWorkoutSessions, useActiveSessionRestore } from '@/features/workout/hooks/useWorkoutSessions';
 import { useBodyWeight } from '@/features/body/hooks/useBodyWeight';
 import { useSettingsStore } from '@/features/settings/store/settingsStore';
+import { useRoutineRepository } from '@/shared/context/RepositoryContext';
 import { Card } from '@/shared/components/ui/Card';
 import { Button } from '@/shared/components/ui/Button';
+import { EmptyState } from '@/shared/components/ui/EmptyState';
 import { formatWeight } from '@/shared/utils/formatWeight';
 import { formatDate } from '@/shared/utils/formatDate';
 import { formatDurationLong } from '@/shared/utils/formatDuration';
@@ -23,8 +25,11 @@ import Animated, {
   useAnimatedStyle,
   withTiming,
   withDelay,
+  withRepeat,
+  withSequence,
   Easing,
 } from 'react-native-reanimated';
+import { createDefaultRoutine } from '@/data/defaultRoutine';
 import { shadows } from '@/shared/design/tokens';
 import { useTheme } from '@/shared/design/theme';
 import type { RoutineTemplate } from '@/shared/types';
@@ -196,6 +201,7 @@ const HomeScreen = React.memo(function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const routineRepo = useRoutineRepository();
 
   const { tokens, resolved } = useTheme();
   const sheetBg = tokens['bg-secondary'];
@@ -208,8 +214,11 @@ const HomeScreen = React.memo(function HomeScreen() {
 
   // Context menu state
   const [contextRoutine, setContextRoutine] = useState<RoutineTemplate | null>(null);
+  const [isSeedingStarter, setIsSeedingStarter] = useState(false);
+  const [motivationIndex, setMotivationIndex] = useState(0);
   const contextSheetRef = useRef<BottomSheetModal>(null);
   const deleteSheetRef = useRef<BottomSheetModal>(null);
+  const pulse = useSharedValue(1);
 
   const handleCloseContextSheet = useCallback(() => contextSheetRef.current?.dismiss(), []);
   const handleCloseDeleteSheet = useCallback(() => deleteSheetRef.current?.dismiss(), []);
@@ -223,12 +232,46 @@ const HomeScreen = React.memo(function HomeScreen() {
     [handleCloseDeleteSheet],
   );
 
+  const loadingLines = useMemo(
+    () => [
+      t('workout.starterLoadingLine1'),
+      t('workout.starterLoadingLine2'),
+      t('workout.starterLoadingLine3'),
+      t('workout.starterLoadingLine4'),
+    ],
+    [t],
+  );
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pulse.value }],
+    opacity: 1.25 - pulse.value * 0.35,
+  }));
+
   useEffect(() => {
     loadRoutines();
     sessions.load();
     checkForActiveSession();
     bodyWeight.load();
   }, []);
+
+  useEffect(() => {
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(1.1, { duration: 700, easing: Easing.inOut(Easing.ease) }),
+        withTiming(1, { duration: 700, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
+    );
+  }, [pulse]);
+
+  useEffect(() => {
+    if (!isSeedingStarter) return;
+    const id = setInterval(() => {
+      setMotivationIndex((prev) => (prev + 1) % loadingLines.length);
+    }, 1500);
+    return () => clearInterval(id);
+  }, [isSeedingStarter, loadingLines.length]);
 
   const handleRefresh = useCallback(() => {
     loadRoutines();
@@ -323,6 +366,31 @@ const HomeScreen = React.memo(function HomeScreen() {
     }
   }, [contextRoutine, deleteRoutine]);
 
+  const seedStarterRoutine = useCallback(async () => {
+    const existing = await routineRepo.getRoutines();
+    if (existing.length === 0) {
+      await routineRepo.saveRoutine(createDefaultRoutine());
+    }
+    await loadRoutines();
+  }, [routineRepo, loadRoutines]);
+
+  const minimumDelay = useCallback(
+    (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    [],
+  );
+
+  const handleUseStarterPlan = useCallback(async () => {
+    if (isSeedingStarter) return;
+    setMotivationIndex(0);
+    setIsSeedingStarter(true);
+    try {
+      await Promise.all([seedStarterRoutine(), minimumDelay(2000)]);
+      router.replace('/(tabs)/workout');
+    } finally {
+      setIsSeedingStarter(false);
+    }
+  }, [isSeedingStarter, minimumDelay, router, seedStarterRoutine]);
+
   // Build 2-col grid pairs
   const routinePairs = useMemo(() => {
     const pairs: (RoutineTemplate | null)[][] = [];
@@ -331,6 +399,54 @@ const HomeScreen = React.memo(function HomeScreen() {
     }
     return pairs;
   }, [allRoutines]);
+
+  if (isSeedingStarter) {
+    return (
+      <ErrorBoundary>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: tokens['bg-primary'],
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 24,
+            gap: 18,
+          }}
+        >
+          <View style={{ width: 110, height: 110, alignItems: 'center', justifyContent: 'center' }}>
+            <Animated.View
+              style={[
+                {
+                  position: 'absolute',
+                  width: 92,
+                  height: 92,
+                  borderRadius: 46,
+                    backgroundColor: tokens['accent-muted'],
+                },
+                pulseStyle,
+              ]}
+            />
+            <Image
+                source={
+                  resolved === 'dark'
+                    ? require('@/assets/images/setforge-icon-dark.png')
+                    : require('@/assets/images/setforge-icon-light.png')
+                }
+              style={{ width: 58, height: 58 }}
+              contentFit="contain"
+            />
+          </View>
+
+            <Text className="text-2xl font-sans-bold text-text-primary">SetForge</Text>
+            <Text className="text-sm font-sans text-text-secondary text-center">
+            {loadingLines[motivationIndex]}
+          </Text>
+        </View>
+      </ErrorBoundary>
+    );
+  }
+
+  const isHomeEmpty = allRoutines.length === 0;
 
   return (
     <ErrorBoundary>
@@ -351,6 +467,16 @@ const HomeScreen = React.memo(function HomeScreen() {
           </Text>
         </View>
 
+        {isHomeEmpty ? (
+          <View className="flex-1 px-lg pb-xl" style={{ paddingBottom: insets.bottom + 24 }}>
+            <EmptyState
+              title={t('home.noRoutines')}
+              message={t('empty.routines')}
+              actionLabel={t('workout.usePplStarterPlan')}
+              onAction={handleUseStarterPlan}
+            />
+          </View>
+        ) : (
         <ScrollView
           className="flex-1"
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: insets.bottom + 100 }}
@@ -569,16 +695,19 @@ const HomeScreen = React.memo(function HomeScreen() {
             </FadeInView>
           ) : null}
         </ScrollView>
+        )}
 
         {/* FAB — Create Routine */}
-        <AnimatedPressable
-          onPress={() => router.push('/routine/new')}
-          scaleValue={0.92}
-          className="absolute bottom-0 right-0 mb-xl mr-lg w-[56px] h-[56px] rounded-full bg-accent items-center justify-center"
-          style={[{ bottom: insets.bottom + 70 }, shadows.fab]}
-        >
-          <Text className="text-text-inverse text-2xl font-sans-bold">+</Text>
-        </AnimatedPressable>
+        {!isHomeEmpty && (
+          <AnimatedPressable
+            onPress={() => router.push('/routine/new')}
+            scaleValue={0.92}
+            className="absolute bottom-0 right-0 mb-xl mr-lg w-[56px] h-[56px] rounded-full bg-accent items-center justify-center"
+            style={[{ bottom: insets.bottom + 70 }, shadows.fab]}
+          >
+            <Text className="text-text-inverse text-2xl font-sans-bold">+</Text>
+          </AnimatedPressable>
+        )}
 
       </View>
 

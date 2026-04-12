@@ -1,8 +1,8 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView } from 'react-native';
+import { useRouter } from 'expo-router';
 import { EmptyState } from '@/shared/components/ui/EmptyState';
 import { formatWeight } from '@/shared/utils/formatWeight';
-import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
 import type { WorkoutSession, WeightUnit } from '@/shared/types';
 
 interface ExerciseData {
@@ -27,7 +27,7 @@ export const ExercisesTab = React.memo(function ExercisesTab({
   bottomInset,
 }: ExercisesTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const openDetail = useExerciseDetailStore((s) => s.open);
+  const router = useRouter();
 
   const exerciseStats = useMemo(() => {
     const map: Record<string, ExerciseData> = {};
@@ -69,8 +69,8 @@ export const ExercisesTab = React.memo(function ExercisesTab({
   }, [searchQuery, exerciseStats]);
 
   const handleOpen = useCallback((id: string) => {
-    openDetail(id);
-  }, [openDetail]);
+    router.push({ pathname: '/exercise/[id]', params: { id } });
+  }, [router]);
 
   if (sessions.length === 0) {
     return (

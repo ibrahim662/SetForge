@@ -11,7 +11,6 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useExercises } from '@/features/library/hooks/useExercises';
 import { ExerciseRow } from '@/features/library/components/ExerciseRow';
-import { useExerciseDetailStore } from '@/features/library/store/exerciseDetailStore';
 import { EmptyState } from '@/shared/components/ui/EmptyState';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { generateId } from '@/shared/utils/generateId';
@@ -41,8 +40,9 @@ const LibraryScreen = React.memo(function LibraryScreen() {
     exercises,
     searchQuery,
     setSearchQuery,
-    muscleFilter,
-    setMuscleFilter,
+    muscleFilters,
+    toggleMuscleFilter,
+    clearMuscleFilters,
     showCustomOnly,
     setShowCustomOnly,
     load,
@@ -96,9 +96,9 @@ const LibraryScreen = React.memo(function LibraryScreen() {
 
   const handleExercisePress = useCallback(
     (id: string) => {
-      useExerciseDetailStore.getState().open(id);
+      router.push({ pathname: '/exercise/[id]', params: { id } });
     },
-    [],
+    [router],
   );
 
   const renderItem = useCallback(
@@ -246,7 +246,7 @@ const LibraryScreen = React.memo(function LibraryScreen() {
           />
         </View>
 
-        {/* Muscle Group Filter — §11.4 */}
+        {/* Muscle Group Filter — §11.4 — multi-select */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -254,39 +254,41 @@ const LibraryScreen = React.memo(function LibraryScreen() {
           className="mb-xs"
           contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}
         >
+          {/* "All" clears every active filter */}
           <Pressable
-            onPress={() => setMuscleFilter(null)}
+            onPress={clearMuscleFilters}
             className={`h-[32px] px-[14px] rounded-full items-center justify-center ${
-              !muscleFilter ? 'bg-accent' : 'bg-bg-tertiary'
+              muscleFilters.length === 0 ? 'bg-accent' : 'bg-bg-tertiary'
             }`}
           >
             <Text
               className={`text-[13px] font-sans-medium ${
-                !muscleFilter ? 'text-text-inverse' : 'text-text-secondary'
+                muscleFilters.length === 0 ? 'text-text-inverse' : 'text-text-secondary'
               }`}
             >
               All
             </Text>
           </Pressable>
-          {MUSCLE_GROUPS.map((mg) => (
-            <Pressable
-              key={mg}
-              onPress={() => {
-                setMuscleFilter(muscleFilter === mg ? null : mg);
-              }}
-              className={`h-[32px] px-[14px] rounded-full items-center justify-center ${
-                muscleFilter === mg ? 'bg-accent' : 'bg-bg-tertiary'
-              }`}
-            >
-              <Text
-                className={`text-[13px] font-sans-medium ${
-                  muscleFilter === mg ? 'text-text-inverse' : 'text-text-secondary'
+          {MUSCLE_GROUPS.map((mg) => {
+            const active = muscleFilters.includes(mg);
+            return (
+              <Pressable
+                key={mg}
+                onPress={() => toggleMuscleFilter(mg)}
+                className={`h-[32px] px-[14px] rounded-full items-center justify-center ${
+                  active ? 'bg-accent' : 'bg-bg-tertiary'
                 }`}
               >
-                {t(`muscle.${mg}`)}
-              </Text>
-            </Pressable>
-          ))}
+                <Text
+                  className={`text-[13px] font-sans-medium ${
+                    active ? 'text-text-inverse' : 'text-text-secondary'
+                  }`}
+                >
+                  {t(`muscle.${mg}`)}
+                </Text>
+              </Pressable>
+            );
+          })}
         </ScrollView>
 
         {/* Custom-only filter — §11.6 */}
